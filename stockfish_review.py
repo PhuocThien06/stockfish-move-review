@@ -3462,6 +3462,23 @@ class ChessReviewApp:
 
 
 def main() -> None:
+    if "--self-test" in sys.argv:
+        # Verify the frozen distribution without opening a visible window or
+        # starting game synchronization.
+        from analysis_core import open_engine
+        import windows_capture
+        base = Path(__file__).resolve().parent
+        for relative in ("assets/stockfish_review.ico",
+                         "openings/book_positions.bin"):
+            assert (base / relative).is_file(), relative
+        assert any((base / "pieces").glob("*.png")), "piece images"
+        root = tk.Tk()
+        root.withdraw()
+        root.iconbitmap(str(base / "assets/stockfish_review.ico"))
+        root.destroy()
+        with open_engine(str(APP_HOME / "engine" / "stockfish.exe")) as engine:
+            engine.ping()
+        return
     root = tk.Tk()
     try:
         GAMES_DIR.mkdir(parents=True, exist_ok=True)

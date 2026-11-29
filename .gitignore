@@ -5,3 +5,6 @@ data/
 engine/
 work/
 *.zip
+
+build/
+dist/

@@ -79,3 +79,9 @@ cd D:\Chess
 ```
 
 PGN, báo cáo và danh sách yêu thích ở `D:\Chess\data`; thư mục này, Stockfish và `.venv` nằm trong `.gitignore`, không được đẩy lên GitHub. Hình quân Neo trong `pieces/` theo mẫu người dùng cung cấp; xem `pieces/ATTRIBUTION.txt`.
+
+## Bản Windows exe
+
+Mở `D:\Chess\dist\StockfishReview\StockfishReview.exe` hoặc shortcut Stockfish Review trên Desktop. Giữ nguyên thư mục `_internal` cạnh exe; bản này đã kèm Python và thư viện. Engine và dữ liệu vẫn nằm ở `D:\Chess\engine` và `D:\Chess\data`. `run.bat` ưu tiên mở exe nếu đã build.
+
+Để đóng gói lại sau khi sửa mã: cài PyInstaller trong `.venv`, rồi chạy `build_exe.bat`. Kiểm tra bản đóng gói bằng `StockfishReview.exe --self-test`.
