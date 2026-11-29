@@ -125,6 +125,23 @@ class SacrificeGradingTests(unittest.TestCase):
         self.assertEqual("brilliant", critical["category"])
         self.assertNotEqual("brilliant", already_won["category"])
 
+    def test_unique_winning_sacrifice_can_be_brilliant_without_mate(self):
+        board = chess.Board("6k1/6pp/8/8/8/3B1N2/6PP/3Q2K1 w - - 0 1")
+        move = board.parse_san("Bxh7+")
+        after = board.copy()
+        after.push(move)
+        reply = after.parse_san("Kxh7")
+        after.push(reply)
+        pv = [move, reply, after.parse_san("Ng5+")]
+        alternative = [board.parse_san("Ng5")]
+
+        unique = classify_move(board, move, info(pv, cp=600),
+                               info(pv, cp=580), info(alternative, cp=100))
+        already_won = classify_move(board, move, info(pv, cp=600),
+                                    info(pv, cp=580), info(alternative, cp=600))
+        self.assertEqual("brilliant", unique["category"])
+        self.assertNotEqual("brilliant", already_won["category"])
+
 
 if __name__ == "__main__":
     unittest.main()

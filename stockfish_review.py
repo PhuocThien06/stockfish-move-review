@@ -59,6 +59,11 @@ REPORTS_DIR = APP_HOME / "data" / "reports"
 SQUARE = 64
 BOARD_SIZE = 8 * SQUARE
 LIVE_RECOVERY_STABLE_FRAMES = 4
+ANALYSIS_SPEEDS = {
+    "Cờ 1 phút · cực nhanh": 0.2,
+    "Cờ 3 phút · nhanh": 0.5,
+    "Cờ 10 phút · kỹ": 2.0,
+}
 
 
 def local_filename(name: str, extension: str) -> str:
@@ -479,6 +484,7 @@ class ChessReviewApp:
         self.engine_var = tk.StringVar(value=str(APP_HOME / "engine" / "stockfish.exe"))
         self.username_var = tk.StringVar(value=load_last_username(GAMES_DIR))
         self.seconds_var = tk.StringVar(value="3")
+        self.speed_var = tk.StringVar(value="Cờ 3 phút · nhanh")
         self.status_var = tk.StringVar(value="")
         self.grade_var = tk.StringVar(value="Chưa có nước đi")
         self.detail_var = tk.StringVar(value="")
@@ -768,6 +774,15 @@ class ChessReviewApp:
                                           values=("1", "2", "3", "5", "10"), width=4, state="readonly")
         self.seconds_combo.pack(side="left")
         self.seconds_combo.bind("<<ComboboxSelected>>", self._analysis_settings_changed)
+        speed_row = ttk.Frame(self.analysis_panel)
+        speed_row.pack(fill="x", pady=(0, 8), before=self.detail_area)
+        ttk.Label(speed_row, text="Nhịp phân tích:").pack(side="left", padx=(0, 6))
+        self.speed_combo = ttk.Combobox(
+            speed_row, textvariable=self.speed_var, values=tuple(ANALYSIS_SPEEDS),
+            width=22, state="readonly",
+        )
+        self.speed_combo.pack(side="left")
+        self.speed_combo.bind("<<ComboboxSelected>>", self._analysis_speed_changed)
         self.full_frame = ttk.LabelFrame(self.analysis_panel, text="Phân tích sâu", padding=8)
         self.full_text = tk.Text(self.full_frame, height=5, wrap="word", font=("Segoe UI", 10),
                                  state="disabled", bg="#333a30", fg="#f1f0e9",
@@ -1482,6 +1497,13 @@ class ChessReviewApp:
             key: value for key, value in self.analysis_cache.items() if not key[1]
         }
         if self.review_stage != "overview" and self.full:
+            self._request_analysis()
+
+    def _analysis_speed_changed(self, _event: tk.Event) -> None:
+        self.analysis_cache = {
+            key: value for key, value in self.analysis_cache.items() if key[1]
+        }
+        if self.review_stage != "overview" and not self.full:
             self._request_analysis()
 
     def _sync_games_on_start(self) -> None:
@@ -2904,7 +2926,8 @@ class ChessReviewApp:
             self.status_var.set("Chọn stockfish.exe để bắt đầu phân tích.")
             return
         try:
-            seconds = float(self.seconds_var.get()) if self.full else 1.0
+            seconds = (float(self.seconds_var.get()) if self.full else
+                       ANALYSIS_SPEEDS[self.speed_var.get()])
         except ValueError:
             seconds = 3.0
         previous = self.positions[self.ply - 1].copy(stack=True) if self.ply else None

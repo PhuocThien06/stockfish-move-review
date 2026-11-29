@@ -201,16 +201,16 @@ def classify_move(
     offer = material_offer(board, move, played_pv)
     possible_offer = available_material_offer(board, move) if offer is None else None
     second_ep = expected_points(second_info, mover) if second_info else None
-    not_winning_without_move = (
-        best_ep < 0.90
-        or (played_score.mate() is not None and played_score.mate() > 0
-            and second_ep is not None and second_ep < 0.90)
+    # A sacrifice can be the only way to reach a winning position. Judge
+    # whether the position was already won using the next-best alternative.
+    not_winning_without_move = best_ep < 0.90 or (
+        second_ep is not None and second_ep < 0.90
     )
     sound_sacrifice = (
         len(played_pv) >= 3
         and ((offer is not None and offer["net_material_loss"] >= 1)
              or (possible_offer is not None and possible_offer["net_material_loss"] >= 1))
-        and ep_loss <= 0.03 and played_ep >= 0.38 and not_winning_without_move
+        and ep_loss <= 0.04 and played_ep >= 0.38 and not_winning_without_move
     )
 
     if board.legal_moves.count() == 1:
