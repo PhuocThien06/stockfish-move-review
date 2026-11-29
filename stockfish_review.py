@@ -63,9 +63,9 @@ LIVE_RECOVERY_STABLE_FRAMES = 4
 REVIEW_PREVIEW_SECONDS = 0.45
 REVIEW_DEEP_SECONDS = 120.0
 ANALYSIS_SPEEDS = {
-    "Cờ 1 phút · cực nhanh": 0.2,
-    "Cờ 3 phút · nhanh": 0.5,
-    "Cờ 10 phút · kỹ": 2.0,
+    "Cực nhanh · 0,2 giây": 0.2,
+    "Nhanh · 0,5 giây": 0.5,
+    "Kỹ · 2 giây": 2.0,
 }
 
 
@@ -518,7 +518,7 @@ class ChessReviewApp:
         self.username_var = tk.StringVar(value=load_last_username(GAMES_DIR))
         self.seconds_var = tk.StringVar(value=str(int(REVIEW_DEEP_SECONDS)))
         self.depth_hint_var = tk.StringVar(value="Siêu sâu · 120 giây/lượt tìm kiếm")
-        self.speed_var = tk.StringVar(value="Cờ 3 phút · nhanh")
+        self.speed_var = tk.StringVar(value="Nhanh · 0,5 giây")
         self.status_var = tk.StringVar(value="")
         self.grade_var = tk.StringVar(value="Chưa có nước đi")
         self.detail_var = tk.StringVar(value="")
@@ -837,7 +837,7 @@ class ChessReviewApp:
         self.coach_button.grid(row=0, column=2, sticky="w", padx=(7, 0))
         timing_row = ttk.Frame(full_row)
         timing_row.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        ttk.Label(timing_row, text="Giây/vị trí:").pack(side="left", padx=(0, 3))
+        ttk.Label(timing_row, text="Giây/lượt tìm kiếm:").pack(side="left", padx=(0, 3))
         self.seconds_combo = ttk.Combobox(timing_row, textvariable=self.seconds_var,
                                           values=("1", "2", "3", "5", "10", "15", "30", "60", "120"), width=4, state="readonly")
         self.seconds_combo.pack(side="left")
@@ -845,7 +845,7 @@ class ChessReviewApp:
         speed_row = ttk.Frame(self.analysis_panel)
         self.speed_row = speed_row
         speed_row.pack(fill="x", pady=(0, 8), before=self.detail_area)
-        ttk.Label(speed_row, text="Nhịp phân tích:").pack(side="left", padx=(0, 6))
+        ttk.Label(speed_row, text="Đánh giá thường:").pack(side="left", padx=(0, 6))
         self.speed_combo = ttk.Combobox(
             speed_row, textvariable=self.speed_var, values=tuple(ANALYSIS_SPEEDS),
             width=22, state="readonly",
@@ -864,7 +864,7 @@ class ChessReviewApp:
         self.status_label.pack(anchor="w", pady=(10, 0))
 
         self.overview_panel = ttk.Frame(right, padding=(0, 12, 0, 0))
-        ttk.Label(self.overview_panel, text="TỔNG QUAN VÁN ĐẤU", font=("Segoe UI", 16, "bold"),
+        ttk.Label(self.overview_panel, text="TỔNG QUAN · SIÊU SÂU 120 GIÂY", font=("Segoe UI", 16, "bold"),
                   foreground="#a8d77a").pack(anchor="w")
         self._build_accuracy_row(self.overview_panel)
         self.overview_intro = tk.StringVar(value="Đang chuẩn bị bản xem lại…")
@@ -2043,7 +2043,7 @@ class ChessReviewApp:
                         (direct["score"], direct["white_ep"]) if direct is not None
                         else (assessment["white_score"], assessment["white_ep"])
                     )
-                    phase = "Phân tích siêu sâu" if kind == "deep" else "Tóm tắt nhanh"
+                    phase = f"Siêu sâu {int(REVIEW_DEEP_SECONDS)} giây/lượt" if kind == "deep" else "Tóm tắt nhanh (tạm)"
                     self.overview_intro.set(f"{phase}: {index}/{total} nước.")
                     if self.review_stage == "step" and self.ply == index:
                         if self.analysis_cache.get((index, self.full)) is None:
@@ -2662,7 +2662,7 @@ class ChessReviewApp:
         row.pack(fill="x")
         ttk.Label(row, text="Người chơi:").pack(side="left")
         ttk.Combobox(row, textvariable=player_var, values=players, width=22).pack(side="left", padx=5)
-        ttk.Label(row, text="Giây/vị trí:").pack(side="left", padx=(10, 3))
+        ttk.Label(row, text="Giây/lượt tìm kiếm:").pack(side="left", padx=(10, 3))
         ttk.Combobox(row, textvariable=time_var,
                      values=("0.1", "0.25", "0.5", "1", "5", "15", "30", "60", "120"),
                      width=5, state="readonly").pack(side="left")
