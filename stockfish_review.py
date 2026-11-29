@@ -40,6 +40,7 @@ from live_capture import (LiveBoardTracker, WindowCaptureStream, align_board,
                           board_crop, infer_turn, recognize_board, reduce_glare,
                           visible_windows)
 from material import DISPLAY_ORDER, material_snapshot
+from window_layout import monitor_work_area, fit_window_bounds
 from opening_guide import fetch_master_opening, get_opening_guide, opening_explanation
 
 
@@ -526,9 +527,11 @@ class ChessReviewApp:
         self.game_var = tk.StringVar(value="")
         self.live_status_var = tk.StringVar(value="Chọn cửa sổ và vùng bàn cờ trước khi bắt đầu ván.")
         self.fit_job: str | None = None
+        self.monitor_area = None
         self._build_ui()
         self.root.bind("<Configure>", self._schedule_board_fit, add="+")
         self.fit_job = self.root.after(100, self._fit_board_to_window)
+        self.root.after(250, self._check_window_monitor)
         self._render_board()
         self._draw_bar(None)
         self.root.after(100, self._poll_results)
@@ -570,6 +573,35 @@ class ChessReviewApp:
             self.root.after_cancel(self.fit_job)
         self.fit_job = self.root.after(120, self._fit_board_to_window)
 
+    def _schedule_main_fit(self, _event: tk.Event) -> None:
+        if self.fit_job is not None:
+            self.root.after_cancel(self.fit_job)
+        self.fit_job = self.root.after(120, self._fit_board_to_window)
+
+    def _check_window_monitor(self) -> None:
+        """Monitor changes can happen without a useful Tk resize event."""
+        if self.root.state() != "iconic":
+            area = monitor_work_area(self.root.winfo_id())
+            if area is not None and area != self.monitor_area:
+                self.monitor_area = area
+                left, top, right, bottom = area
+                self.root.minsize(min(1080, right - left - 16),
+                                  min(680, bottom - top - 48))
+                if self.root.state() == "normal":
+                    original = (self.root.winfo_x(), self.root.winfo_y(),
+                                self.root.winfo_width(), self.root.winfo_height())
+                    x, y, width, height = fit_window_bounds(*original, area)
+                    if original != (x, y, width, height):
+                        # Convert negative virtual desktop coordinates to Tk's
+                        # right/bottom-relative geometry syntax.
+                        sx = f"+{x}" if x >= 0 else f"-{self.root.winfo_screenwidth() - x - width}"
+                        sy = f"+{y}" if y >= 0 else f"-{self.root.winfo_screenheight() - y - height}"
+                        self.root.geometry(f"{width}x{height}{sx}{sy}")
+                if self.fit_job is not None:
+                    self.root.after_cancel(self.fit_job)
+                self.fit_job = self.root.after(120, self._fit_board_to_window)
+        self.root.after(500, self._check_window_monitor)
+
     def _fit_board_to_window(self) -> None:
         """Resize only visual widgets when a window moves or changes monitors."""
         global SQUARE, BOARD_SIZE
@@ -580,7 +612,9 @@ class ChessReviewApp:
             return
         board_height = height - 26 - 20 - 76
         board_width = width - 28 - 20 - 14 - 48 - 500
-        square = max(44, min(120, board_height // 8, board_width // 8))
+        square = max(24, min(120, board_height // 8, board_width // 8))
+        right_width = width - (8 * square + 48 + 20 + 28 + 14)
+        self.review_sidebar.configure(width=max(230, min(350, right_width // 2)))
         if square == SQUARE:
             return
         if self.drag_item is not None:
@@ -593,8 +627,6 @@ class ChessReviewApp:
         self.bar.configure(height=BOARD_SIZE)
         self.top_material.configure(width=BOARD_SIZE + 50)
         self.bottom_material.configure(width=BOARD_SIZE + 50)
-        right_width = width - (BOARD_SIZE + 48 + 20 + 28 + 14)
-        self.review_sidebar.configure(width=max(270, min(350, right_width // 2)))
         self._render_board()
         self._draw_bar(*self.score_cache.get(self.ply, (None, 0.5)))
 
@@ -670,6 +702,7 @@ class ChessReviewApp:
         main = ttk.Frame(self.root, padding=(14, 12, 14, 14), style="Main.TFrame")
         main.pack(fill="both", expand=True)
         self.main_container = main
+        main.bind("<Configure>", self._schedule_main_fit, add="+")
         left = ttk.Frame(main, padding=10)
         left.pack(side="left", fill="y")
         info_width = BOARD_SIZE + 50
@@ -797,13 +830,15 @@ class ChessReviewApp:
         full_row.pack(fill="x", pady=(8, 12), before=self.detail_area)
         self.full_button = ttk.Button(full_row, text="Bật Full công suất", command=self._toggle_full,
                                       state="disabled")
-        self.full_button.pack(side="left")
+        self.full_button.grid(row=0, column=0, sticky="w")
         self.stats_button = ttk.Button(full_row, text="Thống kê nâng cao", command=self._open_stats, state="disabled")
-        self.stats_button.pack(side="left", padx=(7, 0))
+        self.stats_button.grid(row=0, column=1, sticky="w", padx=(7, 0))
         self.coach_button = ttk.Button(full_row, text="Hỏi HLV Bruno", command=self._ask_coach, state="disabled")
-        self.coach_button.pack(side="left", padx=(7, 0))
-        ttk.Label(full_row, text="Giây/vị trí:").pack(side="left", padx=(10, 3))
-        self.seconds_combo = ttk.Combobox(full_row, textvariable=self.seconds_var,
+        self.coach_button.grid(row=0, column=2, sticky="w", padx=(7, 0))
+        timing_row = ttk.Frame(full_row)
+        timing_row.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Label(timing_row, text="Giây/vị trí:").pack(side="left", padx=(0, 3))
+        self.seconds_combo = ttk.Combobox(timing_row, textvariable=self.seconds_var,
                                           values=("1", "2", "3", "5", "10", "15", "30"), width=4, state="readonly")
         self.seconds_combo.pack(side="left")
         self.seconds_combo.bind("<<ComboboxSelected>>", self._analysis_settings_changed)
