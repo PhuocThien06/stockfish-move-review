@@ -32,12 +32,15 @@ class LiveRecoveryTests(unittest.TestCase):
         self.app.user_acted = True
         self.analysis_patcher = patch.object(self.app, "_request_analysis")
         self.analysis_patcher.start()
+        self.accuracy_patcher = patch.object(self.app, "_schedule_accuracy_backfill")
+        self.accuracy_patcher.start()
         self.old_pgn = review.GAMES_DIR / "existing.pgn"
         self.old_pgn.write_text("previous segment\n", encoding="utf-8")
 
     def tearDown(self) -> None:
         self.app._close()
         self.analysis_patcher.stop()
+        self.accuracy_patcher.stop()
         review.GAMES_DIR = self.old_games_dir
         self.temp.cleanup()
 

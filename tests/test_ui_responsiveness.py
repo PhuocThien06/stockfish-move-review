@@ -4,6 +4,7 @@ import sys
 import tempfile
 import tkinter as tk
 import unittest
+from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -85,6 +86,43 @@ class UiResponsivenessTests(unittest.TestCase):
         self.assertEqual(review.SQUARE, self.app.piece_images[("w", "P")].width())
         self.assertEqual(chess.E4, self.app._event_square(SimpleNamespace(
             x=4 * review.SQUARE + 2, y=4 * review.SQUARE + 2)))
+
+    def test_accuracy_updates_for_both_sides_at_each_position(self) -> None:
+        self.app.ply = 3
+        self.app._remember_accuracy(1, {"accuracy": 99.7})
+        self.app._remember_accuracy(2, {"accuracy": 87.4})
+        self.assertIn("99.7%", self.app.accuracy_white_var.get())
+        self.assertIn("87.4%", self.app.accuracy_black_var.get())
+        self.app._remember_accuracy(3, {"accuracy": 90.3})
+        self.assertIn("95.0%", self.app.accuracy_white_var.get())
+        self.app.ply = 1
+        self.app._update_accuracy()
+        self.assertIn("99.7%", self.app.accuracy_white_var.get())
+        self.assertIn("Đen —", self.app.accuracy_black_var.get())
+
+    def test_fast_moves_queue_missing_accuracy_for_background_analysis(self) -> None:
+        self.app.ply = 3
+        self.app._remember_accuracy(3, {"accuracy": 99.7})
+        pending = Future()
+        with patch("stockfish_review.resolve_engine", return_value="stockfish.exe"), patch.object(
+            self.app.accuracy_executor, "submit", return_value=pending
+        ) as submit:
+            self.app._schedule_accuracy_backfill()
+        self.assertEqual((self.app.positions[0].fen(), self.app.moves[0].uci()),
+                         self.app.accuracy_key)
+        self.assertEqual(1, submit.call_count)
+
+    def test_old_game_accuracy_result_is_ignored_after_reset(self) -> None:
+        old_key = (self.app.positions[0].fen(), self.app.moves[0].uci())
+        completed = Future()
+        completed.set_result({"assessment": {"accuracy": 42.3}})
+        self.app.accuracy_future = completed
+        self.app.accuracy_key = old_key
+        self.app.accuracy_future_epoch = self.app.accuracy_epoch
+        self.app._reset_accuracy()
+        with patch.object(self.app, "_schedule_accuracy_backfill"):
+            self.app._poll_accuracy()
+        self.assertNotIn(old_key, self.app.accuracy_scores)
 
 
 if __name__ == "__main__":

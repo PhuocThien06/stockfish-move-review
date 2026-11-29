@@ -197,9 +197,29 @@ def compute_overview(
                 return {"cancelled": True}
             assessment = assess_move(engine, board, move, 0.45)
             assessments.append(assessment)
-            progress.put((generation, "move", index, len(moves), assessment))
+            progress.put((generation, "move", index, len(moves), assessment,
+                          board.fen(), move.uci(), board.turn))
             board.push(move)
     return {"assessments": assessments, "total": len(moves)}
+
+
+def accuracy_summary(positions: list[chess.Board], moves: list[chess.Move],
+                     scores: dict[tuple[str, str], float],
+                     ply: int) -> dict[chess.Color, tuple[float | None, int, int]]:
+    """Mean move accuracy by color through the displayed position."""
+    totals = {chess.WHITE: [0.0, 0, 0], chess.BLACK: [0.0, 0, 0]}
+    for index in range(min(ply, len(moves))):
+        board = positions[index]
+        item = totals[board.turn]
+        item[2] += 1
+        accuracy = scores.get((board.fen(), moves[index].uci()))
+        if accuracy is not None:
+            item[0] += accuracy
+            item[1] += 1
+    return {
+        color: (total / counted if counted else None, counted, possible)
+        for color, (total, counted, possible) in totals.items()
+    }
 
 
 def _observe_live_frame(
@@ -384,11 +404,23 @@ class ChessReviewApp:
         self.variation_save_path: Path | None = None
         self.variation_start_ply: int | None = None
         self.overview_events: queue.Queue = queue.Queue()
+        self.overview_future: Future | None = None
         self.overview_generation = 0
         self.overview_cancel = threading.Event()
         self.overview_assessments: dict[int, dict] = {}
         self.overview_counts: dict[str, Counter] = {"white": Counter(), "black": Counter()}
         self.overview_points: list[float] = []
+        self.accuracy_scores: dict[tuple[str, str], float] = {}
+        self.accuracy_failed: set[tuple[str, str]] = set()
+        self.accuracy_epoch = 0
+        self.accuracy_future_epoch = 0
+        self.accuracy_live_reset_pending = False
+        self.accuracy_executor = ThreadPoolExecutor(max_workers=1)
+        self.accuracy_engine = EngineSession(threads=1)
+        self.accuracy_future: Future | None = None
+        self.accuracy_key: tuple[str, str] | None = None
+        self.accuracy_white_var = tk.StringVar(value="Trắng —")
+        self.accuracy_black_var = tk.StringVar(value="Đen —")
         self.results: queue.Queue[tuple[int, Future]] = queue.Queue()
         self.progress_results: queue.Queue[tuple[int, chess.engine.Score, float]] = queue.Queue()
         self.stats_events: queue.Queue = queue.Queue()
@@ -463,6 +495,7 @@ class ChessReviewApp:
         self.root.after(100, self._poll_results)
         self.root.after(100, self._poll_stats)
         self.root.after(100, self._poll_overview)
+        self.root.after(150, self._poll_accuracy)
         self.root.after(100, self._poll_sync)
         self.root.after(150, self._poll_opening_results)
         self.root.after(400, self._sync_games_on_start)
@@ -633,6 +666,7 @@ class ChessReviewApp:
         self.favorite_button.pack(side="right")
         self.analysis_panel = ttk.Frame(right)
         self.analysis_panel.pack(fill="both", expand=True)
+        self._build_accuracy_row(self.analysis_panel)
         self.coach_tip_var = tk.StringVar(value="Bruno: Hãy chọn một nước, mình sẽ giúp bạn đọc vị trí.")
         self.coach_tip_row = ttk.Frame(self.analysis_panel)
         self.coach_tip_label = ttk.Label(self.coach_tip_row)
@@ -746,6 +780,7 @@ class ChessReviewApp:
         self.overview_panel = ttk.Frame(right, padding=(0, 12, 0, 0))
         ttk.Label(self.overview_panel, text="TỔNG QUAN VÁN ĐẤU", font=("Segoe UI", 16, "bold"),
                   foreground="#a8d77a").pack(anchor="w")
+        self._build_accuracy_row(self.overview_panel)
         self.overview_intro = tk.StringVar(value="Đang chuẩn bị bản xem lại…")
         ttk.Label(self.overview_panel, textvariable=self.overview_intro, wraplength=480).pack(anchor="w", pady=(3, 3))
         coach_row = ttk.Frame(self.overview_panel)
@@ -781,10 +816,94 @@ class ChessReviewApp:
                                                  command=self._start_step_review, style="Accent.TButton")
         self.overview_start_button.pack(fill="x", pady=(6, 0))
 
+    def _build_accuracy_row(self, parent: ttk.Frame) -> None:
+        row = ttk.Frame(parent, padding=(10, 7))
+        row.pack(fill="x", pady=(0, 8))
+        ttk.Label(row, text="ĐỘ CHÍNH XÁC", style="Muted.TLabel",
+                  font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 18))
+        ttk.Label(row, textvariable=self.accuracy_white_var,
+                  font=("Segoe UI", 11, "bold"), foreground="#f3f0df").pack(side="left")
+        ttk.Label(row, textvariable=self.accuracy_black_var,
+                  font=("Segoe UI", 11, "bold"), foreground="#b6d78a").pack(side="left", padx=(22, 0))
+
+    def _reset_accuracy(self) -> None:
+        self.accuracy_epoch += 1
+        self.accuracy_engine.interrupt()
+        self.accuracy_scores.clear()
+        self.accuracy_failed.clear()
+        self._update_accuracy()
+
+    def _remember_accuracy(self, index: int, assessment: dict | None) -> None:
+        if (assessment is None or assessment.get("accuracy") is None
+                or not 1 <= index <= len(self.moves)):
+            return
+        before = self.positions[index - 1]
+        self.accuracy_scores[(before.fen(), self.moves[index - 1].uci())] = assessment["accuracy"]
+        self._update_accuracy()
+
+    def _update_accuracy(self) -> None:
+        limit = len(self.moves) if self.review_stage == "overview" else self.ply
+        summary = accuracy_summary(self.positions, self.moves, self.accuracy_scores, limit)
+        for color, variable, name in (
+            (chess.WHITE, self.accuracy_white_var, "Trắng"),
+            (chess.BLACK, self.accuracy_black_var, "Đen"),
+        ):
+            value, analyzed, total = summary[color]
+            score = f"{value:.1f}%" if value is not None else "—"
+            suffix = f"  ({analyzed}/{total})" if analyzed < total else ""
+            variable.set(f"{name} {score}{suffix}")
+
+    def _schedule_accuracy_backfill(self) -> None:
+        if (not self.moves or self.review_stage == "overview" or self.accuracy_future is not None
+                or (self.overview_future is not None and not self.overview_future.done())):
+            return
+        try:
+            path = resolve_engine(self.engine_var.get())
+        except FileNotFoundError:
+            return
+        for index, move in enumerate(self.moves):
+            before = self.positions[index]
+            key = (before.fen(), move.uci())
+            if key in self.accuracy_scores or key in self.accuracy_failed:
+                continue
+            if (index + 1 == self.ply and
+                    (self.analysis_job is not None or
+                     (self.future is not None and not self.future.done()))):
+                continue
+            self.accuracy_key = key
+            self.accuracy_future_epoch = self.accuracy_epoch
+            self.accuracy_future = self.accuracy_executor.submit(
+                self.accuracy_engine.run, path, before.copy(stack=True), move,
+                self.positions[index + 1].copy(stack=True), False, 0.45,
+            )
+            return
+
+    def _poll_accuracy(self) -> None:
+        future = self.accuracy_future
+        if future is not None and future.done():
+            key = self.accuracy_key
+            valid = self.accuracy_future_epoch == self.accuracy_epoch
+            self.accuracy_future = None
+            self.accuracy_key = None
+            try:
+                result = future.result()
+            except Exception:
+                if key is not None and valid:
+                    self.accuracy_failed.add(key)
+            else:
+                assessment = result.get("assessment")
+                if valid and key is not None and assessment is not None:
+                    self.accuracy_scores.setdefault(key, assessment["accuracy"])
+                    self._update_accuracy()
+        if self.accuracy_future is None:
+            self._schedule_accuracy_backfill()
+        self.root.after(150, self._poll_accuracy)
+
     def _choose_engine(self) -> None:
         path = filedialog.askopenfilename(title="Chọn stockfish.exe", filetypes=[("Ứng dụng", "*.exe"), ("Tất cả", "*.*")])
         if path:
             self.engine_var.set(path)
+            self._reset_accuracy()
             self._reset_analysis_cache()
             if self.review_stage == "overview" and self.current_game is not None:
                 self._show_overview(self.current_game)
@@ -1231,6 +1350,10 @@ class ChessReviewApp:
             return
         # The screenshot is reliable, but the missing plies are unknown. Keep
         # the saved PGN intact and start a new segment from the visible FEN.
+        if self.live_branch_active:
+            self.accuracy_live_reset_pending = True
+        else:
+            self._reset_accuracy()
         previous_saved = bool(self.live_game_path and self.live_game_path.is_file())
         new_path = GAMES_DIR / local_filename("van-theo-doi-tiep", ".pgn")
         game = chess.pgn.Game.from_board(board)
@@ -1320,6 +1443,8 @@ class ChessReviewApp:
             f"vừa ghi {current.san(move)}"
             + (f" · Không lưu được PGN: {save_error}" if save_error else "")
         )
+        self._update_accuracy()
+        self._schedule_accuracy_backfill()
 
     def _stop_live_capture(self) -> None:
         if self.live_job is not None:
@@ -1602,6 +1727,8 @@ class ChessReviewApp:
 
     def _load_game(self, game: chess.pgn.Game) -> None:
         self._stop_live_capture()
+        self.accuracy_live_reset_pending = False
+        self._reset_accuracy()
         self.live_moves = None
         self.live_positions = None
         self.live_branch_active = False
@@ -1647,6 +1774,8 @@ class ChessReviewApp:
 
     def _new_game(self) -> None:
         self._stop_live_capture()
+        self.accuracy_live_reset_pending = False
+        self._reset_accuracy()
         self.live_moves = None
         self.live_positions = None
         self.live_branch_active = False
@@ -1731,6 +1860,7 @@ class ChessReviewApp:
         self.analysis_panel.pack_forget()
         self.overview_panel.pack(fill="both", expand=True)
         self.overview_intro.set(f"{len(self.moves)} nước đi · Đang phân tích tổng quan trên máy…")
+        self._update_accuracy()
         self.overview_start_button.configure(state="disabled")
         self._render_board()
         self._draw_bar(None)
@@ -1744,6 +1874,7 @@ class ChessReviewApp:
             compute_overview, game, path, self.overview_events,
             generation, self.overview_cancel,
         )
+        self.overview_future = future
         future.add_done_callback(lambda done: self.overview_events.put((generation, "done", done)))
 
     def _start_step_review(self) -> None:
@@ -1765,11 +1896,13 @@ class ChessReviewApp:
                 if generation != self.overview_generation:
                     continue
                 if kind == "move":
-                    _, _, index, total, assessment = event
+                    _, _, index, total, assessment, before_fen, move_uci, mover = event
+                    self.accuracy_scores[(before_fen, move_uci)] = assessment["accuracy"]
+                    self._update_accuracy()
                     self.overview_assessments[index] = assessment
                     if assessment.get("best_pv"):
                         self.best_arrow_cache[index - 1] = assessment["best_pv"][0]
-                    side = "white" if index % 2 else "black"
+                    side = "white" if mover else "black"
                     code = assessment["category"]
                     self.overview_counts[side][code] += 1
                     self.overview_count_vars[(side, code)].set(str(self.overview_counts[side][code]))
@@ -2195,6 +2328,9 @@ class ChessReviewApp:
     def _return_to_live(self) -> None:
         if not self.live_branch_active or self.live_positions is None or self.live_moves is None:
             return
+        if self.accuracy_live_reset_pending:
+            self._reset_accuracy()
+            self.accuracy_live_reset_pending = False
         self._reset_analysis_cache(reset_bar=True)
         self._clear_annotations()
         self.live_branch_active = False
@@ -2470,6 +2606,7 @@ class ChessReviewApp:
         self.generation += 1
         self._cancel_current_analysis()
         self.selected_square = None
+        self._update_accuracy()
         cached = self.analysis_cache.get((self.ply, self.full))
         if cached is None:
             self._render_board()
@@ -2515,10 +2652,12 @@ class ChessReviewApp:
             self._set_grade_badge(None)
             self.detail_var.set("Vị trí quân đã cập nhật từ ảnh; chờ nước tiếp theo để xác định lượt.")
             self.status_var.set("")
+            self._schedule_accuracy_backfill()
             return
         if cached is None:
             self.status_var.set("Đang đánh giá nước vừa đi…" if self.ply else "Đang đánh giá vị trí…")
             self.analysis_job = self.root.after(80, self._run_scheduled_analysis)
+        self._schedule_accuracy_backfill()
 
     def _run_scheduled_analysis(self) -> None:
         self.analysis_job = None
@@ -2810,6 +2949,7 @@ class ChessReviewApp:
                     self.status_var.set(f"Stockfish gặp lỗi: {exc}")
                     continue
                 self.analysis_cache[(self.ply, self.full)] = result
+                self._remember_accuracy(self.ply, result.get("assessment"))
                 self.score_cache[self.ply] = (result["score"], result["white_ep"])
                 self._display_analysis(result)
                 if self.live_tracker is not None:
@@ -3130,6 +3270,9 @@ class ChessReviewApp:
             self.root.after_cancel(job)
         self.executor.submit(self.analysis_engine.close)
         self.executor.shutdown(wait=False)
+        self.accuracy_engine.interrupt()
+        self.accuracy_executor.submit(self.accuracy_engine.close)
+        self.accuracy_executor.shutdown(wait=False, cancel_futures=True)
         self.stats_executor.shutdown(wait=False, cancel_futures=True)
         self.overview_executor.shutdown(wait=False, cancel_futures=True)
         self.sync_executor.shutdown(wait=False, cancel_futures=True)

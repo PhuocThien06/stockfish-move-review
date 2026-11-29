@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import math
 import struct
 import subprocess
 import threading
@@ -63,6 +64,20 @@ def expected_points(info: dict, color: chess.Color) -> float:
     # UCI WDL instead models engine self-play, which exaggerates a human
     # player's expected-points loss when combined with Chess.com cutoffs.
     return score.wdl(model="lichess").expectation()
+
+
+def move_accuracy(best_score: chess.engine.Score,
+                  played_score: chess.engine.Score) -> float:
+    """Lichess move accuracy from the best and played Win% for one position."""
+    def win_percent(score: chess.engine.Score) -> float:
+        mate = score.mate()
+        if mate is not None:
+            return 100.0 if mate > 0 else 0.0
+        cp = score.score() or 0
+        return 100.0 / (1.0 + math.exp(-0.00368208 * max(-10000, min(10000, cp))))
+
+    loss = max(0.0, win_percent(best_score) - win_percent(played_score))
+    return max(0.0, min(100.0, 103.1668 * math.exp(-0.04354 * loss) - 3.1669))
 
 
 def _is_book_move(board: chess.Board, move: chess.Move) -> bool:
@@ -179,6 +194,7 @@ def classify_move(
     best_cp = best_score.score(mate_score=100_000) or 0
     played_cp = played_score.score(mate_score=100_000) or 0
     cp_loss = max(0, best_cp - played_cp)
+    accuracy = move_accuracy(best_score, played_score)
     best_pv = best_info.get("pv", [])
     played_pv = played_info.get("pv", [])
     exact_best = bool(best_pv and best_pv[0] == move)
@@ -230,6 +246,7 @@ def classify_move(
         "category": category,
         "ep_loss": ep_loss,
         "cp_loss": cp_loss,
+        "accuracy": accuracy,
         "white_score": played_info["score"].pov(chess.WHITE),
         "white_ep": expected_points(played_info, chess.WHITE),
         "best_prior": board.san(best_pv[0]) if best_pv else "",
@@ -377,8 +394,9 @@ def analyze_position(
 class EngineSession:
     """One Stockfish process owned by a single executor thread."""
 
-    def __init__(self) -> None:
+    def __init__(self, threads: int | None = None) -> None:
         self.engine: chess.engine.SimpleEngine | None = None
+        self.threads = threads
         self.path: str | None = None
         self.mode: bool | None = None
         self._lock = threading.Lock()
@@ -414,6 +432,8 @@ class EngineSession:
             self.path = path
         if self.mode != full:
             configure_engine(self.engine, full)
+            if self.threads is not None:
+                self.engine.configure({"Threads": self.threads})
             self.mode = full
 
     def run(
