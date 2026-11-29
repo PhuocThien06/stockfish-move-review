@@ -201,16 +201,12 @@ def classify_move(
     offer = material_offer(board, move, played_pv)
     possible_offer = available_material_offer(board, move) if offer is None else None
     second_ep = expected_points(second_info, mover) if second_info else None
-    # A sacrifice can be the only way to reach a winning position. Judge
-    # whether the position was already won using the next-best alternative.
-    not_winning_without_move = best_ep < 0.90 or (
-        second_ep is not None and second_ep < 0.90
-    )
+    # Keep the offer real and the position playable; do not require the
+    # sacrifice to be the only strong move or to produce a large advantage.
     sound_sacrifice = (
-        len(played_pv) >= 3
-        and ((offer is not None and offer["net_material_loss"] >= 1)
-             or (possible_offer is not None and possible_offer["net_material_loss"] >= 1))
-        and ep_loss <= 0.04 and played_ep >= 0.38 and not_winning_without_move
+        ((offer is not None and offer["net_material_loss"] >= 1)
+         or (possible_offer is not None and possible_offer["net_material_loss"] >= 1))
+        and ep_loss <= 0.06 and played_ep >= 0.30
     )
 
     if board.legal_moves.count() == 1:
@@ -435,6 +431,24 @@ class EngineSession:
             if self.threads is not None:
                 self.engine.configure({"Threads": self.threads})
             self.mode = full
+
+    def assess(
+        self, path: str, board: chess.Board, move: chess.Move,
+        seconds: float, full: bool, cancel: threading.Event,
+    ) -> dict:
+        """Assess one move while allowing an in-progress search to be stopped."""
+        with self._lock:
+            self._cancel = cancel
+        try:
+            if cancel.is_set():
+                raise InterruptedError("Đã chuyển sang ván khác.")
+            self._ensure(path, full)
+            return assess_move(_InterruptibleEngine(self, cancel), board, move, seconds)
+        finally:
+            with self._lock:
+                if self._cancel is cancel:
+                    self._cancel = None
+                self._active = None
 
     def run(
         self, path: str, before: chess.Board | None, move: chess.Move | None,

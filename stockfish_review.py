@@ -29,7 +29,7 @@ except ImportError:
 from PIL import Image, ImageTk
 
 from analysis_core import (
-    EngineSession, LABELS, assess_move, configure_engine, open_engine, score_text,
+    EngineSession, LABELS, score_text,
 )
 from chesscom_import import sync_recent_games
 from coach import explain_move
@@ -59,6 +59,8 @@ REPORTS_DIR = APP_HOME / "data" / "reports"
 SQUARE = 64
 BOARD_SIZE = 8 * SQUARE
 LIVE_RECOVERY_STABLE_FRAMES = 4
+REVIEW_PREVIEW_SECONDS = 0.45
+REVIEW_DEEP_SECONDS = 30.0
 ANALYSIS_SPEEDS = {
     "Cờ 1 phút · cực nhanh": 0.2,
     "Cờ 3 phút · nhanh": 0.5,
@@ -100,6 +102,7 @@ def game_phase(board: chess.Board) -> str:
 def compute_stats(
     games: list[chess.pgn.Game], player: str, engine_path: str,
     seconds: float, progress: queue.Queue, cancel: threading.Event, generation: int,
+    engine_session: EngineSession | None = None,
 ) -> dict:
     matching = [g for g in games if player.casefold() in (
         g.headers.get("White", "").casefold(), g.headers.get("Black", "").casefold()
@@ -115,8 +118,8 @@ def compute_stats(
                 total += 1
             count_board.push(move)
     rows: list[dict] = []
-    with open_engine(engine_path) as engine:
-        configure_engine(engine, False)
+    session = engine_session or EngineSession()
+    try:
         for game in matching:
             board = game.board()
             for move in game.mainline_moves():
@@ -124,7 +127,13 @@ def compute_stats(
                     return {"cancelled": True}
                 side = "White" if board.turn == chess.WHITE else "Black"
                 if game.headers.get(side, "").casefold() == player.casefold():
-                    assessment = assess_move(engine, board, move, seconds)
+                    try:
+                        assessment = session.assess(
+                            engine_path, board, move, seconds,
+                            seconds >= REVIEW_DEEP_SECONDS, cancel,
+                        )
+                    except InterruptedError:
+                        return {"cancelled": True}
                     rows.append({
                         "phase": game_phase(board), "color": "Trắng" if board.turn else "Đen",
                         "grade": assessment["category"],
@@ -134,7 +143,9 @@ def compute_stats(
                     })
                     progress.put((generation, "progress", len(rows), total))
                 board.push(move)
-    return {"player": player, "games": len(matching), "rows": rows}
+        return {"player": player, "games": len(matching), "rows": rows}
+    finally:
+        session.close()
 
 
 def format_stats(stats: dict) -> str:
@@ -190,22 +201,41 @@ def format_stats(stats: dict) -> str:
 def compute_overview(
     game: chess.pgn.Game, engine_path: str, progress: queue.Queue,
     generation: int, cancel: threading.Event,
+    deep_seconds: float = REVIEW_DEEP_SECONDS,
+    engine_session: EngineSession | None = None,
 ) -> dict:
-    """Precompute the review summary and scores without blocking the window."""
-    board = game.board()
+    """Show a quick summary, then replace each move with a deep result."""
     moves = list(game.mainline_moves())
     assessments: list[dict] = []
-    with open_engine(engine_path) as engine:
-        configure_engine(engine, False)
-        for index, move in enumerate(moves, 1):
+    session = engine_session or EngineSession()
+    try:
+        for phase, seconds in (("preview", REVIEW_PREVIEW_SECONDS),
+                               ("deep", deep_seconds)):
             if cancel.is_set():
                 return {"cancelled": True}
-            assessment = assess_move(engine, board, move, 0.45)
-            assessments.append(assessment)
-            progress.put((generation, "move", index, len(moves), assessment,
-                          board.fen(), move.uci(), board.turn))
-            board.push(move)
-    return {"assessments": assessments, "total": len(moves)}
+            board = game.board()
+            for index, move in enumerate(moves, 1):
+                if cancel.is_set():
+                    return {"cancelled": True}
+                try:
+                    assessment = session.assess(
+                        engine_path, board, move, seconds, phase == "deep", cancel,
+                    )
+                except InterruptedError:
+                    return {"cancelled": True}
+                assessment["provisional"] = phase == "preview"
+                if phase == "preview":
+                    assessments.append(assessment)
+                else:
+                    assessments[index - 1] = assessment
+                progress.put((generation, phase, index, len(moves), assessment,
+                              board.fen(), move.uci(), board.turn))
+                board.push(move)
+            if phase == "preview":
+                progress.put((generation, "preview_done"))
+        return {"assessments": assessments, "total": len(moves)}
+    finally:
+        session.close()
 
 
 def accuracy_summary(positions: list[chess.Board], moves: list[chess.Move],
@@ -391,6 +421,7 @@ class ChessReviewApp:
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.analysis_engine = EngineSession()
         self.stats_executor = ThreadPoolExecutor(max_workers=1)
+        self.stats_engine = EngineSession()
         self.overview_executor = ThreadPoolExecutor(max_workers=1)
         self.sync_executor = ThreadPoolExecutor(max_workers=1)
         self.opening_executor = ThreadPoolExecutor(max_workers=2)
@@ -412,6 +443,7 @@ class ChessReviewApp:
         self.overview_future: Future | None = None
         self.overview_generation = 0
         self.overview_cancel = threading.Event()
+        self.overview_engine = EngineSession()
         self.overview_assessments: dict[int, dict] = {}
         self.overview_counts: dict[str, Counter] = {"white": Counter(), "black": Counter()}
         self.overview_points: list[float] = []
@@ -483,7 +515,8 @@ class ChessReviewApp:
         self.ply = 0
         self.engine_var = tk.StringVar(value=str(APP_HOME / "engine" / "stockfish.exe"))
         self.username_var = tk.StringVar(value=load_last_username(GAMES_DIR))
-        self.seconds_var = tk.StringVar(value="3")
+        self.seconds_var = tk.StringVar(value="30")
+        self.depth_hint_var = tk.StringVar(value="Siêu sâu · 30 giây/vị trí")
         self.speed_var = tk.StringVar(value="Cờ 3 phút · nhanh")
         self.status_var = tk.StringVar(value="")
         self.grade_var = tk.StringVar(value="Chưa có nước đi")
@@ -771,10 +804,11 @@ class ChessReviewApp:
         self.coach_button.pack(side="left", padx=(7, 0))
         ttk.Label(full_row, text="Giây/vị trí:").pack(side="left", padx=(10, 3))
         self.seconds_combo = ttk.Combobox(full_row, textvariable=self.seconds_var,
-                                          values=("1", "2", "3", "5", "10"), width=4, state="readonly")
+                                          values=("1", "2", "3", "5", "10", "15", "30"), width=4, state="readonly")
         self.seconds_combo.pack(side="left")
         self.seconds_combo.bind("<<ComboboxSelected>>", self._analysis_settings_changed)
         speed_row = ttk.Frame(self.analysis_panel)
+        self.speed_row = speed_row
         speed_row.pack(fill="x", pady=(0, 8), before=self.detail_area)
         ttk.Label(speed_row, text="Nhịp phân tích:").pack(side="left", padx=(0, 6))
         self.speed_combo = ttk.Combobox(
@@ -784,6 +818,8 @@ class ChessReviewApp:
         self.speed_combo.pack(side="left")
         self.speed_combo.bind("<<ComboboxSelected>>", self._analysis_speed_changed)
         self.full_frame = ttk.LabelFrame(self.analysis_panel, text="Phân tích sâu", padding=8)
+        ttk.Label(self.full_frame, textvariable=self.depth_hint_var,
+                  style="Muted.TLabel").pack(anchor="w", pady=(0, 4))
         self.full_text = tk.Text(self.full_frame, height=5, wrap="word", font=("Segoe UI", 10),
                                  state="disabled", bg="#333a30", fg="#f1f0e9",
                                  borderwidth=0, highlightthickness=0)
@@ -1493,6 +1529,10 @@ class ChessReviewApp:
         self._refresh_opening_guide()
 
     def _analysis_settings_changed(self, _event: tk.Event) -> None:
+        self.depth_hint_var.set(
+            "Siêu sâu · 30 giây/vị trí" if self.seconds_var.get() == "30"
+            else f"{self.seconds_var.get()} giây/vị trí"
+        )
         self.analysis_cache = {
             key: value for key, value in self.analysis_cache.items() if not key[1]
         }
@@ -1796,6 +1836,9 @@ class ChessReviewApp:
 
     def _new_game(self) -> None:
         self._stop_live_capture()
+        self.overview_cancel.set()
+        self.overview_engine.interrupt()
+        self.overview_generation += 1
         self.accuracy_live_reset_pending = False
         self._reset_accuracy()
         self.live_moves = None
@@ -1827,6 +1870,7 @@ class ChessReviewApp:
         self.full = False
         self.selected_square = None
         self.full_frame.pack_forget()
+        self.speed_row.pack(fill="x", pady=(0, 8), before=self.detail_area)
         self.full_button.configure(text="Bật Full công suất", state="disabled")
         self.coach_button.configure(state="disabled")
         self.coach_tip_row.pack_forget()
@@ -1870,6 +1914,7 @@ class ChessReviewApp:
     def _show_overview(self, game: chess.pgn.Game) -> None:
         self._dismiss_coach_panel()
         self.overview_cancel.set()
+        self.overview_engine.interrupt()
         self.overview_cancel = threading.Event()
         self.overview_generation += 1
         generation = self.overview_generation
@@ -1894,13 +1939,21 @@ class ChessReviewApp:
             return
         future = self.overview_executor.submit(
             compute_overview, game, path, self.overview_events,
-            generation, self.overview_cancel,
+            generation, self.overview_cancel, REVIEW_DEEP_SECONDS,
+            self.overview_engine,
         )
         self.overview_future = future
         future.add_done_callback(lambda done: self.overview_events.put((generation, "done", done)))
 
     def _start_step_review(self) -> None:
         self.review_stage = "step"
+        self.full = True
+        self.seconds_var.set(str(int(REVIEW_DEEP_SECONDS)))
+        self.depth_hint_var.set("Siêu sâu · 30 giây/vị trí")
+        self.speed_row.pack_forget()
+        self.full_button.configure(text="Tắt Full công suất")
+        self.move_list.configure(height=9)
+        self.full_frame.pack(fill="x", pady=(0, 5), before=self.detail_area)
         self.overview_panel.pack_forget()
         self.analysis_panel.pack(fill="both", expand=True)
         self.coach_tip_row.pack_forget()
@@ -1917,38 +1970,95 @@ class ChessReviewApp:
                 generation, kind = event[:2]
                 if generation != self.overview_generation:
                     continue
-                if kind == "move":
+                if kind in ("preview", "deep"):
                     _, _, index, total, assessment, before_fen, move_uci, mover = event
+                    branch = self.original_review_state
+                    direct = self.analysis_cache.get((index, True)) if kind == "deep" and branch is None else None
+                    if direct is not None and direct.get("assessment") is not None:
+                        assessment = direct["assessment"]
                     self.accuracy_scores[(before_fen, move_uci)] = assessment["accuracy"]
+                    if branch is not None:
+                        branch["overview_assessments"][index] = assessment
+                        if assessment.get("best_pv"):
+                            branch["best_arrow_cache"][index - 1] = assessment["best_pv"][0]
+                        branch["overview_points"][index - 1] = assessment["white_ep"]
+                        branch["score_cache"][index] = (
+                            assessment["white_score"], assessment["white_ep"]
+                        )
+                        continue
                     self._update_accuracy()
+                    previous = self.overview_assessments.get(index)
                     self.overview_assessments[index] = assessment
                     if assessment.get("best_pv"):
                         self.best_arrow_cache[index - 1] = assessment["best_pv"][0]
                     side = "white" if mover else "black"
+                    if previous is not None:
+                        old_code = previous["category"]
+                        self.overview_counts[side][old_code] -= 1
+                        self.overview_count_vars[(side, old_code)].set(
+                            str(self.overview_counts[side][old_code]))
                     code = assessment["category"]
                     self.overview_counts[side][code] += 1
                     self.overview_count_vars[(side, code)].set(str(self.overview_counts[side][code]))
-                    self.overview_points.append(assessment["white_ep"])
-                    self.score_cache[index] = (assessment["white_score"], assessment["white_ep"])
-                    self.overview_intro.set(f"Đã phân tích {index}/{total} nước · Đang chuẩn bị thanh đánh giá và thống kê.")
+                    if kind == "preview":
+                        self.overview_points.append(assessment["white_ep"])
+                    else:
+                        self.overview_points[index - 1] = assessment["white_ep"]
+                    self.score_cache[index] = (
+                        (direct["score"], direct["white_ep"]) if direct is not None
+                        else (assessment["white_score"], assessment["white_ep"])
+                    )
+                    phase = "Phân tích siêu sâu" if kind == "deep" else "Tóm tắt nhanh"
+                    self.overview_intro.set(f"{phase}: {index}/{total} nước.")
                     if self.review_stage == "step" and self.ply == index:
+                        if self.analysis_cache.get((index, self.full)) is None:
+                            suffix = " (tạm)" if assessment.get("provisional") else ""
+                            self.grade_var.set(LABELS[code][0] + suffix)
+                            self.grade_label.configure(foreground=text_color(code))
+                            self._set_grade_badge(code)
+                            self.detail_var.set(
+                                f"Mất {assessment['ep_loss'] * 100:.1f}% điểm kỳ vọng"
+                            )
+                            self._set_coach_mood(code)
                         self._draw_bar(*self.score_cache[index])
                         self._render_board()
                     if self.review_stage == "step" and self.ply == index - 1:
                         self._render_board()
+                    if kind == "deep" and self.review_stage == "step":
+                        self._update_move_row(index - 1)
                     self._draw_overview_chart()
+                elif kind == "preview_done":
+                    self.overview_intro.set(
+                        f"Đã có bản tóm tắt nhanh · Đang phân tích siêu sâu {len(self.moves)} nước trong nền."
+                    )
+                    self._fill_moves()
+                    self.overview_start_button.configure(state="normal")
                 else:
                     try:
-                        event[2].result()
+                        outcome = event[2].result()
                     except Exception as exc:
                         self.overview_intro.set(f"Phân tích tổng quan dừng: {exc}. Vẫn có thể xem lại từng nước.")
                     else:
-                        self.overview_intro.set(f"Đã phân tích {len(self.moves)} nước. Bấm Xem lại từng nước để khám phá.")
-                    self._fill_moves()
+                        if not outcome.get("cancelled"):
+                            self.overview_intro.set(
+                                f"Đã phân tích siêu sâu {len(self.moves)} nước. Bấm Xem lại từng nước để khám phá."
+                            )
+                    if self.original_review_state is None:
+                        self._fill_moves()
                     self.overview_start_button.configure(state="normal")
         except queue.Empty:
             pass
         self.root.after(100, self._poll_overview)
+
+    def _rebuild_overview_counts(self) -> None:
+        self.overview_counts = {"white": Counter(), "black": Counter()}
+        for index, assessment in self.overview_assessments.items():
+            if not 0 < index <= len(self.moves):
+                continue
+            side = "white" if self.positions[index - 1].turn else "black"
+            self.overview_counts[side][assessment["category"]] += 1
+        for (side, code), variable in self.overview_count_vars.items():
+            variable.set(str(self.overview_counts[side][code]))
 
     def _draw_overview_chart(self) -> None:
         canvas = self.overview_chart
@@ -1982,6 +2092,8 @@ class ChessReviewApp:
         category = (self.overview_assessments.get(index + 1, {}).get("category")
                     or self.analysis_cache.get((index + 1, False), {}).get("category"))
         label = f"  ·  {LABELS[category][0]}" if category in LABELS else ""
+        if category in LABELS and self.overview_assessments.get(index + 1, {}).get("provisional"):
+            label += " (tạm)"
         row = f"{prefix} {board.san(self.moves[index])}{label}"
         size = self.move_list.size()
         if index < size:
@@ -2462,6 +2574,8 @@ class ChessReviewApp:
         self.best_arrow_cache = original["best_arrow_cache"]
         self.overview_assessments = original["overview_assessments"]
         self.overview_points = original["overview_points"]
+        self._rebuild_overview_counts()
+        self._draw_overview_chart()
         self.current_game_path = original["current_game_path"]
         self.current_game = original["game"]
         self.game_var.set(original["game_var"])
@@ -2484,10 +2598,12 @@ class ChessReviewApp:
         self.full_button.configure(text="Tắt Full công suất" if self.full else "Bật Full công suất")
         if self.full:
             self.coach_tip_row.pack_forget()
+            self.speed_row.pack_forget()
             self.move_list.configure(height=9)
             self.full_frame.pack(fill="x", pady=(0, 5), before=self.detail_area)
         else:
             self.full_frame.pack_forget()
+            self.speed_row.pack(fill="x", pady=(0, 8), before=self.detail_area)
             self.move_list.configure(height=11)
         self._request_analysis()
 
@@ -2505,14 +2621,15 @@ class ChessReviewApp:
         players = sorted({name for game in self.games
                           for name in (game.headers.get("White", ""), game.headers.get("Black", "")) if name})
         player_var = tk.StringVar(value=players[0] if players else "")
-        time_var = tk.StringVar(value="0.25")
+        time_var = tk.StringVar(value=str(int(REVIEW_DEEP_SECONDS)))
         self.stats_status_var = tk.StringVar(value="Chọn tên người chơi và bấm Phân tích.")
         row = ttk.Frame(popup, padding=10)
         row.pack(fill="x")
         ttk.Label(row, text="Người chơi:").pack(side="left")
         ttk.Combobox(row, textvariable=player_var, values=players, width=22).pack(side="left", padx=5)
         ttk.Label(row, text="Giây/vị trí:").pack(side="left", padx=(10, 3))
-        ttk.Combobox(row, textvariable=time_var, values=("0.1", "0.25", "0.5", "1"),
+        ttk.Combobox(row, textvariable=time_var,
+                     values=("0.1", "0.25", "0.5", "1", "5", "15", "30"),
                      width=5, state="readonly").pack(side="left")
         self.stats_report = tk.Text(popup, wrap="word", font=("Consolas", 10), state="disabled",
                                     bg="#302d29", fg="#f2eee8", borderwidth=0)
@@ -2541,6 +2658,7 @@ class ChessReviewApp:
             future = self.stats_executor.submit(
                 compute_stats, self.games[:], player_var.get().strip(), path,
                 seconds, self.stats_events, self.stats_cancel, generation,
+                self.stats_engine,
             )
             future.add_done_callback(
                 lambda finished: self.stats_events.put((generation, "done", finished))
@@ -2565,6 +2683,7 @@ class ChessReviewApp:
 
         def close() -> None:
             self.stats_cancel.set()
+            self.stats_engine.interrupt()
             self.stats_generation += 1
             popup.destroy()
             self.stats_window = None
@@ -2657,7 +2776,8 @@ class ChessReviewApp:
             self._display_analysis(cached)
         elif overview:
             code = overview["category"]
-            self.grade_var.set(LABELS[code][0])
+            suffix = " (tạm)" if overview.get("provisional") else ""
+            self.grade_var.set(LABELS[code][0] + suffix)
             self.grade_label.configure(foreground=text_color(code))
             self._set_grade_badge(code)
             self.detail_var.set(f"Mất {overview['ep_loss'] * 100:.1f}% điểm kỳ vọng")
@@ -3284,7 +3404,9 @@ class ChessReviewApp:
             self.bar_job = None
         self._dismiss_coach_panel()
         self.stats_cancel.set()
+        self.stats_engine.interrupt()
         self.overview_cancel.set()
+        self.overview_engine.interrupt()
         self._stop_autoplay()
         self._cancel_current_analysis()
         # Polling callbacks are registered with Tk; cancel them before their

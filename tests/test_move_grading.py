@@ -107,7 +107,7 @@ class SacrificeGradingTests(unittest.TestCase):
                                    info(pv, cp=-500), None)
         self.assertNotEqual("brilliant", assessment["category"])
 
-    def test_mating_sacrifice_requires_a_weaker_alternative(self):
+    def test_mating_sacrifice_need_not_be_the_only_winning_move(self):
         board = chess.Board("6k1/6pp/8/8/8/3B1N2/6PP/3Q2K1 w - - 0 1")
         move = board.parse_san("Bxh7+")
         after = board.copy()
@@ -123,9 +123,9 @@ class SacrificeGradingTests(unittest.TestCase):
                                     {"score": chess.engine.PovScore(chess.engine.Mate(7), chess.WHITE),
                                      "pv": [board.parse_san("Ng5")]})
         self.assertEqual("brilliant", critical["category"])
-        self.assertNotEqual("brilliant", already_won["category"])
+        self.assertEqual("brilliant", already_won["category"])
 
-    def test_unique_winning_sacrifice_can_be_brilliant_without_mate(self):
+    def test_sound_sacrifice_can_be_brilliant_without_mate_or_uniqueness(self):
         board = chess.Board("6k1/6pp/8/8/8/3B1N2/6PP/3Q2K1 w - - 0 1")
         move = board.parse_san("Bxh7+")
         after = board.copy()
@@ -140,7 +140,21 @@ class SacrificeGradingTests(unittest.TestCase):
         already_won = classify_move(board, move, info(pv, cp=600),
                                     info(pv, cp=580), info(alternative, cp=600))
         self.assertEqual("brilliant", unique["category"])
-        self.assertNotEqual("brilliant", already_won["category"])
+        self.assertEqual("brilliant", already_won["category"])
+
+    def test_small_compensation_is_enough_for_a_piece_sacrifice(self):
+        board = chess.Board("6k1/6pp/8/8/8/3B1N2/6PP/3Q2K1 w - - 0 1")
+        move = board.parse_san("Bxh7+")
+        after = board.copy()
+        after.push(move)
+        reply = after.parse_san("Kxh7")
+        after.push(reply)
+        pv = [move, reply, after.parse_san("Ng5+")]
+        best = [board.parse_san("Ng5")]
+        assessment = classify_move(board, move, info(best, cp=50),
+                                   info(pv, cp=-10), None)
+        self.assertEqual("brilliant", assessment["category"])
+        self.assertLess(assessment["ep_loss"], 0.06)
 
 
 if __name__ == "__main__":
