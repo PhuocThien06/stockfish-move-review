@@ -1,5 +1,9 @@
 @echo off
 cd /d "%~dp0"
+if exist "dist-fixed\StockfishReview\StockfishReview.exe" (
+    start "" "dist-fixed\StockfishReview\StockfishReview.exe"
+    exit /b 0
+)
 if exist "dist\StockfishReview\StockfishReview.exe" (
     start "" "dist\StockfishReview\StockfishReview.exe"
     exit /b 0
