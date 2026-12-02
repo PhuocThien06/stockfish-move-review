@@ -374,7 +374,7 @@ def analyze_position(
             if lines[0].get("pv"):
                 result["next_best_move"] = lines[0]["pv"][0]
                 result["next_best_line"] = lines[0]["pv"][:3]
-    elif show_best_arrow and before is not None and not current.is_game_over():
+    elif before is not None and not current.is_game_over():
         next_info = engine.analyse(
             current, chess.engine.Limit(time=seconds),
             info=chess.engine.INFO_SCORE | chess.engine.INFO_PV,

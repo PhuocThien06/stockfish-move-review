@@ -376,7 +376,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.03.5 · Sửa phân tích nhánh")
+        self.root.title("Stockfish Review · 2026.12.03.6 · Phân tích cố định")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -847,7 +847,7 @@ class ChessReviewApp:
         self.seconds_combo.bind("<<ComboboxSelected>>", self._analysis_settings_changed)
         speed_row = ttk.Frame(self.analysis_panel)
         self.speed_row = speed_row
-        speed_row.pack(fill="x", pady=(0, 8), before=self.detail_area)
+        speed_row.pack_forget()
         ttk.Label(speed_row, text="Đánh giá thường:").pack(side="left", padx=(0, 6))
         self.speed_combo = ttk.Combobox(
             speed_row, textvariable=self.speed_var, values=tuple(ANALYSIS_SPEEDS),
@@ -1934,7 +1934,7 @@ class ChessReviewApp:
         self.full = False
         self.selected_square = None
         self.full_frame.pack_forget()
-        self.speed_row.pack(fill="x", pady=(0, 8), before=self.detail_area)
+        self.speed_row.pack_forget()
         self.full_button.configure(text="Bật Full công suất", state="disabled")
         self.coach_button.configure(state="disabled")
         self.coach_tip_row.pack_forget()
@@ -2668,7 +2668,7 @@ class ChessReviewApp:
             self.full_frame.pack(fill="x", pady=(0, 5), before=self.detail_area)
         else:
             self.full_frame.pack_forget()
-            self.speed_row.pack(fill="x", pady=(0, 8), before=self.detail_area)
+            self.speed_row.pack_forget()
             self.move_list.configure(height=11)
         self._request_analysis()
 
@@ -3112,7 +3112,7 @@ class ChessReviewApp:
             return
         try:
             seconds = (float(self.seconds_var.get()) if self.full else
-                       ANALYSIS_SPEEDS[self.speed_var.get()])
+                       1.0)
         except ValueError:
             seconds = 3.0
         previous = self.positions[self.ply - 1].copy(stack=True) if self.ply else None
