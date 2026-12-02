@@ -62,6 +62,7 @@ BOARD_SIZE = 8 * SQUARE
 LIVE_RECOVERY_STABLE_FRAMES = 4
 REVIEW_PREVIEW_SECONDS = 0.45
 REVIEW_DEEP_SECONDS = 120.0
+REVIEW_INTERACTIVE_SECONDS = 3.0
 ANALYSIS_SPEEDS = {
     "Cực nhanh · 0,2 giây": 0.2,
     "Nhanh · 0,5 giây": 0.5,
@@ -374,7 +375,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.03.2 · Giao diện cuộn")
+        self.root.title("Stockfish Review · 2026.12.03.3 · Ôn tập nhanh")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -516,8 +517,8 @@ class ChessReviewApp:
         self.ply = 0
         self.engine_var = tk.StringVar(value=str(APP_HOME / "engine" / "stockfish.exe"))
         self.username_var = tk.StringVar(value=load_last_username(GAMES_DIR))
-        self.seconds_var = tk.StringVar(value=str(int(REVIEW_DEEP_SECONDS)))
-        self.depth_hint_var = tk.StringVar(value="Siêu sâu · 120 giây/lượt tìm kiếm")
+        self.seconds_var = tk.StringVar(value=str(int(REVIEW_INTERACTIVE_SECONDS)))
+        self.depth_hint_var = tk.StringVar(value="Ôn tập · đánh giá nhanh rồi kiểm tra 3 giây")
         self.speed_var = tk.StringVar(value="Nhanh · 0,5 giây")
         self.status_var = tk.StringVar(value="")
         self.grade_var = tk.StringVar(value="Chưa có nước đi")
@@ -2009,8 +2010,8 @@ class ChessReviewApp:
         self.timing_row.grid_remove()
         self.review_stage = "step"
         self.full = True
-        self.seconds_var.set(str(int(REVIEW_DEEP_SECONDS)))
-        self.depth_hint_var.set("Siêu sâu · 120 giây/lượt tìm kiếm")
+        self.seconds_var.set(str(int(REVIEW_INTERACTIVE_SECONDS)))
+        self.depth_hint_var.set("Ôn tập · đánh giá nhanh rồi kiểm tra 3 giây")
         self.speed_row.pack_forget()
         self.full_button.configure(text="Tắt Full công suất")
         self.move_list.configure(height=9)
@@ -2034,7 +2035,7 @@ class ChessReviewApp:
                 if kind in ("preview", "deep"):
                     _, _, index, total, assessment, before_fen, move_uci, mover = event
                     branch = self.original_review_state
-                    direct = self.analysis_cache.get((index, True)) if kind == "deep" and branch is None else None
+                    direct = None  # A quick interactive result must not replace the deep overview.
                     if direct is not None and direct.get("assessment") is not None:
                         assessment = direct["assessment"]
                     self.accuracy_scores[(before_fen, move_uci)] = assessment["accuracy"]
@@ -3125,8 +3126,16 @@ class ChessReviewApp:
             seconds, self.reviewing and self.review_stage == "step",
             lambda score, white_ep: self.progress_results.put((generation, score, white_ep)),
             cancel,
+            (lambda result: self._queue_quick_assessment(generation, result))
+            if self.reviewing and self.review_stage == "step" else None,
         )
         self.future.add_done_callback(lambda future: self.results.put((generation, future)))
+
+    def _queue_quick_assessment(self, generation: int, result: dict) -> None:
+        result["provisional"] = True
+        future = Future()
+        future.set_result(result)
+        self.results.put((generation, future))
 
     def _poll_results(self) -> None:
         try:
@@ -3143,7 +3152,6 @@ class ChessReviewApp:
                 generation, future = self.results.get_nowait()
                 if generation != self.generation or future.cancelled():
                     continue
-                self.analysis_cancel = None
                 try:
                     result = future.result()
                 except Exception as exc:
@@ -3152,6 +3160,12 @@ class ChessReviewApp:
                     self.detail_var.set("Hãy kiểm tra tệp Stockfish và thử lại.")
                     self.status_var.set(f"Stockfish gặp lỗi: {exc}")
                     continue
+                if result.get("provisional"):
+                    self._display_analysis(result)
+                    self.grade_var.set(self.grade_var.get() + " (tạm)")
+                    self.status_var.set("Đang kiểm tra lại · 3 giây/lượt tìm kiếm…")
+                    continue
+                self.analysis_cancel = None
                 self.analysis_cache[(self.ply, self.full)] = result
                 self._remember_accuracy(self.ply, result.get("assessment"))
                 self.score_cache[self.ply] = (result["score"], result["white_ep"])

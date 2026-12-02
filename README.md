@@ -85,3 +85,5 @@ PGN, báo cáo và danh sách yêu thích ở `D:\Chess\data`; thư mục này, 
 Mở `D:\Chess\dist\StockfishReview\StockfishReview.exe` hoặc shortcut Stockfish Review trên Desktop. Giữ nguyên thư mục `_internal` cạnh exe; bản này đã kèm Python và thư viện. Engine và dữ liệu vẫn nằm ở `D:\Chess\engine` và `D:\Chess\data`. `run.bat` ưu tiên mở exe nếu đã build.
 
 Để đóng gói lại sau khi sửa mã: cài PyInstaller trong `.venv`, rồi chạy `build_exe.bat`. Kiểm tra bản đóng gói bằng `StockfishReview.exe --self-test`.
+
+Khi ôn tập từng nước hoặc đi thử nhánh, ứng dụng hiện đánh giá nhanh tạm thời trước, rồi tự cập nhật sau lượt kiểm tra 3 giây mỗi tìm kiếm. Mức 120 giây chỉ dành cho tổng quan toàn ván trong nền và thống kê sâu.

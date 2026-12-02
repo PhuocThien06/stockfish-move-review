@@ -456,6 +456,7 @@ class EngineSession:
         show_best_arrow: bool = False,
         preview_callback=None,
         cancel_event: threading.Event | None = None,
+        quick_result_callback=None,
     ) -> dict:
         cancel = cancel_event or threading.Event()
         with self._lock:
@@ -472,6 +473,9 @@ class EngineSession:
                                              info=chess.engine.INFO_SCORE)
                         preview_callback(info["score"].pov(chess.WHITE),
                                          expected_points(info, chess.WHITE))
+                    if quick_result_callback is not None:
+                        quick = analyze_position(proxy, before, move, current, False, 0.2)
+                        quick_result_callback(quick)
                     return analyze_position(
                         proxy, before, move, current, full, seconds, show_best_arrow,
                     )
