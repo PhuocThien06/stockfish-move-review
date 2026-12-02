@@ -479,6 +479,8 @@ class EngineSession:
                     return analyze_position(
                         proxy, before, move, current, full, seconds, show_best_arrow,
                     )
+                except InterruptedError:
+                    raise
                 except (chess.engine.EngineTerminatedError, BrokenPipeError, OSError):
                     self.close()
                     if attempt:

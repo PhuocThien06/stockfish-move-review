@@ -9,6 +9,7 @@ import re
 import shutil
 import sys
 import threading
+import traceback
 import time
 import tkinter as tk
 from collections import Counter, defaultdict
@@ -62,7 +63,7 @@ BOARD_SIZE = 8 * SQUARE
 LIVE_RECOVERY_STABLE_FRAMES = 4
 REVIEW_PREVIEW_SECONDS = 0.45
 REVIEW_DEEP_SECONDS = 120.0
-REVIEW_INTERACTIVE_SECONDS = 3.0
+REVIEW_INTERACTIVE_SECONDS = 1.0
 ANALYSIS_SPEEDS = {
     "Cực nhanh · 0,2 giây": 0.2,
     "Nhanh · 0,5 giây": 0.5,
@@ -375,7 +376,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.03.3 · Ôn tập nhanh")
+        self.root.title("Stockfish Review · 2026.12.03.4 · Ôn tập 1 giây")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -518,7 +519,7 @@ class ChessReviewApp:
         self.engine_var = tk.StringVar(value=str(APP_HOME / "engine" / "stockfish.exe"))
         self.username_var = tk.StringVar(value=load_last_username(GAMES_DIR))
         self.seconds_var = tk.StringVar(value=str(int(REVIEW_INTERACTIVE_SECONDS)))
-        self.depth_hint_var = tk.StringVar(value="Ôn tập · đánh giá nhanh rồi kiểm tra 3 giây")
+        self.depth_hint_var = tk.StringVar(value="Ôn tập · đánh giá nhanh rồi kiểm tra 1 giây")
         self.speed_var = tk.StringVar(value="Nhanh · 0,5 giây")
         self.status_var = tk.StringVar(value="")
         self.grade_var = tk.StringVar(value="Chưa có nước đi")
@@ -1654,6 +1655,8 @@ class ChessReviewApp:
                 future, auto_load, username, save_warning = self.sync_events.get_nowait()
                 try:
                     result = future.result()
+                except InterruptedError:
+                    continue
                 except Exception as exc:
                     self.status_var.set(f"Đồng bộ không thành công: {exc}" + save_warning)
                     result = None
@@ -2011,7 +2014,7 @@ class ChessReviewApp:
         self.review_stage = "step"
         self.full = True
         self.seconds_var.set(str(int(REVIEW_INTERACTIVE_SECONDS)))
-        self.depth_hint_var.set("Ôn tập · đánh giá nhanh rồi kiểm tra 3 giây")
+        self.depth_hint_var.set("Ôn tập · đánh giá nhanh rồi kiểm tra 1 giây")
         self.speed_row.pack_forget()
         self.full_button.configure(text="Tắt Full công suất")
         self.move_list.configure(height=9)
@@ -3157,13 +3160,21 @@ class ChessReviewApp:
                 except Exception as exc:
                     self.grade_var.set("Không phân tích được")
                     self._set_grade_badge(None)
-                    self.detail_var.set("Hãy kiểm tra tệp Stockfish và thử lại.")
+                    self.detail_var.set(f"{type(exc).__name__}: {exc}")
+                    try:
+                        log_dir = APP_HOME / "data" / "logs"
+                        log_dir.mkdir(parents=True, exist_ok=True)
+                        with (log_dir / "analysis_errors.log").open("a", encoding="utf-8") as log:
+                            log.write(f"\n{datetime.now().isoformat()} {self.positions[self.ply].fen()}\n")
+                            log.write(traceback.format_exc())
+                    except OSError:
+                        pass
                     self.status_var.set(f"Stockfish gặp lỗi: {exc}")
                     continue
                 if result.get("provisional"):
                     self._display_analysis(result)
                     self.grade_var.set(self.grade_var.get() + " (tạm)")
-                    self.status_var.set("Đang kiểm tra lại · 3 giây/lượt tìm kiếm…")
+                    self.status_var.set("Đang kiểm tra lại · 1 giây/lượt tìm kiếm…")
                     continue
                 self.analysis_cancel = None
                 self.analysis_cache[(self.ply, self.full)] = result

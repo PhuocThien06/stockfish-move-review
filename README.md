@@ -86,4 +86,4 @@ Mở `D:\Chess\dist\StockfishReview\StockfishReview.exe` hoặc shortcut Stockfi
 
 Để đóng gói lại sau khi sửa mã: cài PyInstaller trong `.venv`, rồi chạy `build_exe.bat`. Kiểm tra bản đóng gói bằng `StockfishReview.exe --self-test`.
 
-Khi ôn tập từng nước hoặc đi thử nhánh, ứng dụng hiện đánh giá nhanh tạm thời trước, rồi tự cập nhật sau lượt kiểm tra 3 giây mỗi tìm kiếm. Mức 120 giây chỉ dành cho tổng quan toàn ván trong nền và thống kê sâu.
+Khi ôn tập từng nước hoặc đi thử nhánh, ứng dụng hiện đánh giá nhanh tạm thời trước, rồi tự cập nhật sau lượt kiểm tra 1 giây mỗi tìm kiếm. Mức 120 giây chỉ dành cho tổng quan toàn ván trong nền và thống kê sâu.
