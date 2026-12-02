@@ -864,20 +864,39 @@ class ChessReviewApp:
         self.status_label.pack(anchor="w", pady=(10, 0))
 
         self.overview_panel = ttk.Frame(right, padding=(0, 12, 0, 0))
-        ttk.Label(self.overview_panel, text="TỔNG QUAN · SIÊU SÂU 120 GIÂY", font=("Segoe UI", 16, "bold"),
+        self.overview_start_button = ttk.Button(self.overview_panel, text="Xem lại từng nước  ▶",
+                                                 command=self._start_step_review, style="Accent.TButton")
+        self.overview_start_button.pack(side="bottom", fill="x", pady=(8, 0))
+        overview_viewport = ttk.Frame(self.overview_panel)
+        overview_viewport.pack(fill="both", expand=True)
+        self.overview_canvas = tk.Canvas(overview_viewport, highlightthickness=0,
+                                         bg="#292b25", width=1, height=1)
+        overview_scroll = ttk.Scrollbar(overview_viewport, orient="vertical",
+                                        command=self.overview_canvas.yview)
+        overview_scroll.pack(side="right", fill="y")
+        self.overview_canvas.pack(side="left", fill="both", expand=True)
+        self.overview_canvas.configure(yscrollcommand=overview_scroll.set)
+        overview_body = ttk.Frame(self.overview_canvas)
+        overview_window = self.overview_canvas.create_window(0, 0, anchor="nw", window=overview_body)
+        overview_body.bind("<Configure>", lambda _event: self.overview_canvas.configure(
+            scrollregion=self.overview_canvas.bbox("all")))
+        self.overview_canvas.bind("<Configure>", lambda event: self.overview_canvas.itemconfigure(
+            overview_window, width=event.width))
+        self.root.bind("<MouseWheel>", self._scroll_overview, add="+")
+        ttk.Label(overview_body, text="TỔNG QUAN · SIÊU SÂU 120 GIÂY", font=("Segoe UI", 16, "bold"),
                   foreground="#a8d77a").pack(anchor="w")
-        self._build_accuracy_row(self.overview_panel)
+        self._build_accuracy_row(overview_body)
         self.overview_intro = tk.StringVar(value="Đang chuẩn bị bản xem lại…")
-        ttk.Label(self.overview_panel, textvariable=self.overview_intro, wraplength=480).pack(anchor="w", pady=(3, 3))
-        coach_row = ttk.Frame(self.overview_panel)
+        ttk.Label(overview_body, textvariable=self.overview_intro, wraplength=480).pack(anchor="w", pady=(3, 3))
+        coach_row = ttk.Frame(overview_body)
         coach_row.pack(fill="x", pady=(0, 3))
         self.coach_overview_label = ttk.Label(coach_row)
         self.coach_overview_label.pack(side="left", padx=(0, 10))
         ttk.Label(coach_row, text="Bruno · HLV cờ của bạn\nMình sẽ cùng bạn xem các thời điểm quan trọng và giải thích từng nước bằng biến thể cụ thể.",
                   wraplength=330, font=("Segoe UI", 10)).pack(side="left", fill="x", expand=True)
         self._set_coach_mood("")
-        ttk.Label(self.overview_panel, text="PHÂN LOẠI NƯỚC ĐI", font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(2, 2))
-        self.overview_grid = ttk.Frame(self.overview_panel)
+        ttk.Label(overview_body, text="PHÂN LOẠI NƯỚC ĐI", font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(2, 2))
+        self.overview_grid = ttk.Frame(overview_body)
         self.overview_grid.pack(fill="x")
         self.overview_grid.columnconfigure(0, minsize=210, weight=3)
         self.overview_grid.columnconfigure(1, weight=1)
@@ -895,12 +914,17 @@ class ChessReviewApp:
                 variable = tk.StringVar(value="0")
                 self.overview_count_vars[(side, code)] = variable
                 ttk.Label(self.overview_grid, textvariable=variable).grid(row=row, column=col, sticky="w")
-        ttk.Label(self.overview_panel, text="DIỄN BIẾN LỢI THẾ", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(4, 2))
-        self.overview_chart = tk.Canvas(self.overview_panel, height=90, bg="#333a30", highlightthickness=0)
+        ttk.Label(overview_body, text="DIỄN BIẾN LỢI THẾ", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(4, 2))
+        self.overview_chart = tk.Canvas(overview_body, height=90, bg="#333a30", highlightthickness=0)
         self.overview_chart.pack(fill="x")
-        self.overview_start_button = ttk.Button(self.overview_panel, text="Xem lại từng nước  ▶",
-                                                 command=self._start_step_review, style="Accent.TButton")
-        self.overview_start_button.pack(fill="x", pady=(6, 0))
+
+    def _scroll_overview(self, event: tk.Event) -> None:
+        widget = event.widget
+        while widget is not None:
+            if widget is self.overview_panel:
+                self.overview_canvas.yview_scroll(-int(event.delta / 120), "units")
+                return
+            widget = getattr(widget, "master", None)
 
     def _build_accuracy_row(self, parent: ttk.Frame) -> None:
         row = ttk.Frame(parent, padding=(10, 7))
