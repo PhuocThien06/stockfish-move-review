@@ -376,7 +376,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.03.4 · Ôn tập 1 giây")
+        self.root.title("Stockfish Review · 2026.12.03.5 · Sửa phân tích nhánh")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -3516,7 +3516,6 @@ def main() -> None:
     if "--self-test" in sys.argv:
         # Verify the frozen distribution without opening a visible window or
         # starting game synchronization.
-        from analysis_core import open_engine
         import windows_capture
         base = Path(__file__).resolve().parent
         for relative in ("assets/stockfish_review.ico",
@@ -3527,8 +3526,35 @@ def main() -> None:
         root.withdraw()
         root.iconbitmap(str(base / "assets/stockfish_review.ico"))
         root.destroy()
-        with open_engine(str(APP_HOME / "engine" / "stockfish.exe")) as engine:
-            engine.ping()
+        board = chess.Board()
+        move = board.parse_san("e4")
+        if "--test-pgn" in sys.argv:
+            path = Path(sys.argv[sys.argv.index("--test-pgn") + 1])
+            with path.open(encoding="utf-8") as stream:
+                game = chess.pgn.read_game(stream)
+            board = game.end().board()
+            move = board.pop()
+        current = board.copy(stack=True)
+        current.push(move)
+        quick_results = []
+        session = EngineSession(threads=2)
+        try:
+            result = session.run(
+                str(APP_HOME / "engine" / "stockfish.exe"), board, move,
+                current, True, REVIEW_INTERACTIVE_SECONDS, True, None, None,
+                quick_results.append,
+            )
+            assert len(quick_results) == 1, "Missing quick assessment"
+            assert quick_results[0]["assessment"] is not None
+            assert result["assessment"] is not None, "Missing final assessment"
+            report_dir = APP_HOME / "work"
+            report_dir.mkdir(exist_ok=True)
+            (report_dir / "exe-self-test.txt").write_text(
+                f"PASS\nMove: {board.san(move)}\nQuick: {quick_results[0]['category']}"
+                f"\nFinal: {result['category']}\n", encoding="utf-8",
+            )
+        finally:
+            session.close()
         return
     root = tk.Tk()
     try:

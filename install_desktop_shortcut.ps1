@@ -1,12 +1,5 @@
 $project = $PSScriptRoot
-$launcher = Join-Path $project 'dist\StockfishReview\StockfishReview.exe'
-if (Test-Path (Join-Path $project 'dist-fixed\StockfishReview\StockfishReview.exe')) {
-    $launcher = Join-Path $project 'dist-fixed\StockfishReview\StockfishReview.exe'
-}
-if (Test-Path (Join-Path $project 'dist-study1\StockfishReview\StockfishReview.exe')) {
-    $launcher = Join-Path $project 'dist-study1\StockfishReview\StockfishReview.exe'
-}
-$script = Join-Path $project 'stockfish_review.py'
+$launcher = Join-Path $project 'release\StockfishReview\StockfishReview.exe'
 $icon = Join-Path $project 'assets\stockfish_review.ico'
 
 foreach ($path in @($launcher, $icon)) {
