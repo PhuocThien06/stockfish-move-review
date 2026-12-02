@@ -836,6 +836,7 @@ class ChessReviewApp:
         self.coach_button = ttk.Button(full_row, text="Hỏi HLV Bruno", command=self._ask_coach, state="disabled")
         self.coach_button.grid(row=0, column=2, sticky="w", padx=(7, 0))
         timing_row = ttk.Frame(full_row)
+        self.timing_row = timing_row
         timing_row.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
         ttk.Label(timing_row, text="Giây/lượt tìm kiếm:").pack(side="left", padx=(0, 3))
         self.seconds_combo = ttk.Combobox(timing_row, textvariable=self.seconds_var,
@@ -2005,6 +2006,7 @@ class ChessReviewApp:
         future.add_done_callback(lambda done: self.overview_events.put((generation, "done", done)))
 
     def _start_step_review(self) -> None:
+        self.timing_row.grid_remove()
         self.review_stage = "step"
         self.full = True
         self.seconds_var.set(str(int(REVIEW_DEEP_SECONDS)))
