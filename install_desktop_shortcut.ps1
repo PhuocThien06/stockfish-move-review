@@ -3,6 +3,9 @@ $launcher = Join-Path $project 'dist\StockfishReview\StockfishReview.exe'
 if (Test-Path (Join-Path $project 'dist-fixed\StockfishReview\StockfishReview.exe')) {
     $launcher = Join-Path $project 'dist-fixed\StockfishReview\StockfishReview.exe'
 }
+if (Test-Path (Join-Path $project 'dist-current\StockfishReview\StockfishReview.exe')) {
+    $launcher = Join-Path $project 'dist-current\StockfishReview\StockfishReview.exe'
+}
 $script = Join-Path $project 'stockfish_review.py'
 $icon = Join-Path $project 'assets\stockfish_review.ico'
 
