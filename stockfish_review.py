@@ -376,7 +376,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.03.6 · Phân tích cố định")
+        self.root.title("Stockfish Review · 2026.12.03.7 · Theo dõi liên tục")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -1348,13 +1348,11 @@ class ChessReviewApp:
                             self._apply_live_move(move)
                             if self.live_tracker is None:
                                 return
-                except OSError as exc:
-                    self._stop_live_capture()
-                    self.live_status_var.set(f"Đã dừng: {exc}")
-                    return
                 except (ValueError, TimeoutError) as exc:
                     self.live_status_var.set(
                         f"Ảnh bàn cờ tạm thời chưa đọc được: {exc}. Đang thử tiếp…")
+                except OSError as exc:
+                    self.live_status_var.set(f"Chụp ảnh gián đoạn: {exc}. Đang thử lại…")
                 except Exception as exc:
                     self.live_status_var.set(f"Không xử lý được ảnh: {exc}. Đang thử tiếp…")
             if self.live_tracker is not None:
@@ -1390,13 +1388,17 @@ class ChessReviewApp:
                 self.live_processing_kind = "observe"
             self.live_processing_source = source
             self.live_processing_tracker = tracker
-        except OSError as exc:
-            self._stop_live_capture()
-            self.live_status_var.set(f"Đã dừng: {exc}")
-            return
         except (ValueError, TimeoutError) as exc:
             self.live_status_var.set(f"Ảnh bàn cờ tạm thời chưa đọc được: {exc}. Đang thử tiếp…")
             self.live_job = self.root.after(180, self._capture_live_tick)
+            return
+        except OSError as exc:
+            if self.live_stream is not None and self.live_stream.closed:
+                self._stop_live_capture()
+                self.live_status_var.set(f"Nguồn chụp đã đóng: {exc}")
+            else:
+                self.live_status_var.set(f"Chụp ảnh gián đoạn: {exc}. Đang thử lại…")
+                self.live_job = self.root.after(180, self._capture_live_tick)
             return
         self.live_job = self.root.after(30, self._capture_live_tick)
 

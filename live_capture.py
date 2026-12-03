@@ -48,7 +48,8 @@ class WindowCaptureStream:
         self._lock = threading.Lock()
         self._ready = threading.Event()
         self._frame: Image.Image | None = None
-        self._frames: deque[Image.Image] = deque(maxlen=128)
+        self._frames: deque[Image.Image] = deque(maxlen=3)
+        self._last_arrival = 0.0
         self.closed = False
         self._stopped = False
         self._capture = WindowsCapture(
@@ -58,6 +59,10 @@ class WindowCaptureStream:
 
         @self._capture.event
         def on_frame_arrived(frame, _capture_control) -> None:
+            now = time.monotonic()
+            if now - self._last_arrival < 0.04:
+                return
+            self._last_arrival = now
             image = Image.frombytes("RGB", (frame.width, frame.height),
                                     frame.frame_buffer.tobytes(), "raw", "BGRX")
             with self._lock:

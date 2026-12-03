@@ -89,3 +89,5 @@ Mở `D:\Chess\dist\StockfishReview\StockfishReview.exe` hoặc shortcut Stockfi
 Khi ôn tập từng nước hoặc đi thử nhánh, ứng dụng hiện đánh giá nhanh tạm thời trước, rồi tự cập nhật sau lượt kiểm tra 1 giây mỗi tìm kiếm. Mức 120 giây chỉ dành cho tổng quan toàn ván trong nền và thống kê sâu.
 
 Bản phát hành hiện tại: `D:\Chess\release\StockfishReview\StockfishReview.exe`. `build_exe.bat` build sạch và kiểm tra cả đánh giá nhanh lẫn đánh giá cuối trước khi báo thành công. Shortcut Desktop và `run.bat` đều mở bản trong `release`.
+
+Theo dõi trực tiếp chỉ giữ 3 ảnh toàn cửa sổ mới nhất và nhận tối đa khoảng 25 ảnh/giây. Lỗi chờ ảnh hoặc chụp tạm thời không xóa bàn cờ và không tự tắt theo dõi. Nguồn cửa sổ đóng thì ứng dụng mới dừng.
