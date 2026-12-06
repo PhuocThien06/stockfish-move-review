@@ -376,7 +376,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.03.7 · Theo dõi liên tục")
+        self.root.title("Stockfish Review · 2026.12.06.1 · Nhận diện quân xanh")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -3524,6 +3524,9 @@ def main() -> None:
                          "openings/book_positions.bin"):
             assert (base / relative).is_file(), relative
         assert any((base / "pieces").glob("*.png")), "piece images"
+        with Image.open(base / "assets/capture_theme/reference.png") as themed:
+            from live_capture import recognize_board
+            assert recognize_board(themed, False, chess.WHITE).board_fen() == chess.Board().board_fen()
         root = tk.Tk()
         root.withdraw()
         root.iconbitmap(str(base / "assets/stockfish_review.ico"))

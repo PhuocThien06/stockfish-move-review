@@ -244,6 +244,30 @@ def _robust_piece(signature: bytes, templates: dict[str, bytes],
 
 def recognize_board(image: Image.Image, flipped: bool, turn: chess.Color,
                     *, robust: bool = False) -> chess.Board:
+    try:
+        return _recognize_neo_board(image, flipped, turn, robust=robust)
+    except ValueError as original:
+        from capture_theme import read_pieces
+        try:
+            position = chess.Board(None)
+            for square, piece in read_pieces(image, flipped).items():
+                position.set_piece_at(square, piece)
+            position.turn = turn
+            for color, rank in ((chess.WHITE, 0), (chess.BLACK, 7)):
+                if position.piece_at(chess.square(4, rank)) == chess.Piece(chess.KING, color):
+                    for file_ in (0, 7):
+                        square = chess.square(file_, rank)
+                        if position.piece_at(square) == chess.Piece(chess.ROOK, color):
+                            position.castling_rights |= chess.BB_SQUARES[square]
+            if not position.is_valid():
+                raise ValueError("Vị trí quân cờ xanh chưa hợp lệ.")
+            return position
+        except ValueError:
+            raise original
+
+
+def _recognize_neo_board(image: Image.Image, flipped: bool, turn: chess.Color,
+                    *, robust: bool = False) -> chess.Board:
     """Read a Neo board from a captured image; fail on ambiguous squares."""
     backgrounds = _square_backgrounds(image, flipped)
     templates = _piece_templates(*backgrounds)
@@ -264,7 +288,7 @@ def recognize_board(image: Image.Image, flipped: bool, turn: chess.Color,
                 symbol = _robust_piece(signature, templates[dark], cell)
             except ValueError as exc:
                 raise ValueError(f"Không nhận rõ quân ở ô {chess.square_name(square)}; "
-                                 "hãy khoanh sát bàn cờ và dùng bộ quân Neo.") from exc
+                                 "hãy khoanh sát vùng 8×8 và để quân cờ hiện rõ.") from exc
             if symbol != ".":
                 position.set_piece_at(square, chess.Piece.from_symbol(symbol))
             continue
@@ -278,7 +302,7 @@ def recognize_board(image: Image.Image, flipped: bool, turn: chess.Color,
         (distance, symbol), (second, _) = scores[:2]
         if distance > 35 or second - distance < min_margin:
             raise ValueError(f"Không nhận rõ quân ở ô {chess.square_name(square)}; "
-                             "hãy khoanh sát bàn cờ và dùng bộ quân Neo.")
+                             "hãy khoanh sát vùng 8×8 và để quân cờ hiện rõ.")
         if symbol != ".":
             position.set_piece_at(square, chess.Piece.from_symbol(symbol))
     position.turn = turn
@@ -296,6 +320,15 @@ def recognize_board(image: Image.Image, flipped: bool, turn: chess.Color,
 
 
 def _visible_pieces(image: Image.Image, flipped: bool,
+                    obscured: set[int], *, robust: bool = False) -> dict[int, chess.Piece]:
+    try:
+        return _visible_neo_pieces(image, flipped, obscured, robust=robust)
+    except ValueError:
+        from capture_theme import read_pieces
+        return read_pieces(image, flipped, obscured)
+
+
+def _visible_neo_pieces(image: Image.Image, flipped: bool,
                     obscured: set[int], *, robust: bool = False) -> dict[int, chess.Piece]:
     """Read clear squares when a queued premove obscures part of the board."""
     backgrounds = _square_backgrounds(image, flipped)

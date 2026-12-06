@@ -91,3 +91,5 @@ Khi ôn tập từng nước hoặc đi thử nhánh, ứng dụng hiện đánh
 Bản phát hành hiện tại: `D:\Chess\release\StockfishReview\StockfishReview.exe`. `build_exe.bat` build sạch và kiểm tra cả đánh giá nhanh lẫn đánh giá cuối trước khi báo thành công. Shortcut Desktop và `run.bat` đều mở bản trong `release`.
 
 Theo dõi trực tiếp chỉ giữ 3 ảnh toàn cửa sổ mới nhất và nhận tối đa khoảng 25 ảnh/giây. Lỗi chờ ảnh hoặc chụp tạm thời không xóa bàn cờ và không tự tắt theo dõi. Nguồn cửa sổ đóng thì ứng dụng mới dừng.
+
+Bản 2026.12.06.1 bổ sung nhận diện bộ quân minh họa xanh theo ảnh người dùng cung cấp, ngoài Neo. Khoanh sát vùng 8×8; đã kiểm tra vị trí ban đầu, tốt e2–e4 và chiều Đen ở dưới. Những hiệu ứng hoặc ô tô màu che quân vẫn có thể cần ảnh rõ tiếp theo để xác nhận.
