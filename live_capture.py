@@ -602,6 +602,29 @@ class LiveBoardTracker:
                     self.last_unmatched = None
                     return moves
                 return []
+            # A reply may arrive before the first position has settled for
+            # long enough. Retain that legal candidate and reconcile one
+            # reply, instead of discarding it and searching from scratch.
+            if self.pending_moves:
+                try:
+                    visible = recognize_board(image, self.flipped, self.board.turn,
+                                              robust=True).piece_map()
+                except ValueError:
+                    visible = None
+                if visible is not None:
+                    probe = self.board.copy(stack=False)
+                    pending = list(self.pending_moves)
+                    for move in pending:
+                        probe.push(move)
+                    replies = []
+                    for reply in list(probe.legal_moves):
+                        probe.push(reply)
+                        if probe.piece_map() == visible:
+                            replies.append(reply)
+                        probe.pop()
+                    if len(replies) == 1:
+                        return self._hold(pending + replies, current, now,
+                                          _highlighted_squares(image, self.flipped))
             self.pending_signature = None
             self.pending_moves = None
         changes = [_difference(a, b) for a, b in zip(self.reference, current)]

@@ -60,6 +60,19 @@ def annotate(image: Image.Image, red: tuple[int, ...] = (),
 
 
 class LiveCaptureTests(unittest.TestCase):
+    def test_reply_before_first_move_confirmation_keeps_both_moves(self):
+        board = chess.Board()
+        tracker = LiveBoardTracker(board.copy(), False)
+        tracker.observe(render(board), now=0)
+        first = board.push_san("e4")
+        one = render(board, highlights=(first.from_square, first.to_square))
+        self.assertEqual([], tracker.observe(one, now=.02))
+        second = board.push_san("e5")
+        two = render(board, highlights=(second.from_square, second.to_square))
+        self.assertEqual([], tracker.observe(two, now=.04))
+        self.assertEqual([first, second], tracker.observe(two, now=.3))
+        self.assertEqual(board.board_fen(), tracker.board.board_fen())
+
     def test_right_click_annotations_do_not_record_moves_or_stop_tracking(self) -> None:
         board = chess.Board()
         tracker = LiveBoardTracker(board.copy(), False)

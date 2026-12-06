@@ -267,6 +267,13 @@ def _observe_live_frame(
     return tracker.observe(board_crop(source, region))
 
 
+def _observe_live_frames(tracker, sources, region):
+    moves = []
+    for source in sources:
+        moves.extend(_observe_live_frame(tracker, source, region))
+    return moves
+
+
 def _read_live_recovery(
     source: Image.Image,
     selection: tuple[int, int, int, int],
@@ -376,7 +383,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.06.2 · Cân sáng nhận diện")
+        self.root.title("Stockfish Review · 2026.12.07.1 · Nhận hai nước liên tiếp")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -1384,7 +1391,7 @@ class ChessReviewApp:
                 self.live_processing_kind = "recovery"
             else:
                 self.live_processing = self.live_executor.submit(
-                    _observe_live_frame, tracker, source, self.live_region)
+                    _observe_live_frames, tracker, frames or [source], self.live_region)
                 self.live_processing_kind = "observe"
             self.live_processing_source = source
             self.live_processing_tracker = tracker
