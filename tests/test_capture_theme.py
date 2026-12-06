@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 
 import chess
-from PIL import Image
+from PIL import Image, ImageEnhance
 
 from live_capture import recognize_board
 
@@ -26,6 +26,12 @@ class GreenThemeTests(unittest.TestCase):
         expected.push_san("e4")
         actual = recognize_board(self.image, False, False)
         self.assertEqual(expected.board_fen(), actual.board_fen())
+
+    def test_monitor_brightness_changes(self):
+        for factor in (.6, .7, .85, 1.2, 1.35):
+            adjusted = ImageEnhance.Brightness(self.image).enhance(factor)
+            self.assertEqual(chess.Board().board_fen(),
+                             recognize_board(adjusted, False, True).board_fen())
 
     def test_black_orientation(self):
         flipped = self.image.copy()
