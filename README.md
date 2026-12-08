@@ -93,3 +93,5 @@ Bản phát hành hiện tại: `D:\Chess\release\StockfishReview\StockfishRevie
 Theo dõi trực tiếp chỉ giữ 3 ảnh toàn cửa sổ mới nhất và nhận tối đa khoảng 25 ảnh/giây. Lỗi chờ ảnh hoặc chụp tạm thời không xóa bàn cờ và không tự tắt theo dõi. Nguồn cửa sổ đóng thì ứng dụng mới dừng.
 
 Bản 2026.12.06.1 bổ sung nhận diện bộ quân minh họa xanh theo ảnh người dùng cung cấp, ngoài Neo. Khoanh sát vùng 8×8; đã kiểm tra vị trí ban đầu, tốt e2–e4 và chiều Đen ở dưới. Những hiệu ứng hoặc ô tô màu che quân vẫn có thể cần ảnh rõ tiếp theo để xác nhận.
+
+Bản 2026.12.08.1: chọn cửa sổ rồi bấm Tự tìm bàn để tìm trong cả cửa sổ, hoặc kéo rộng chứa toàn bộ bàn. Việc tìm khung và đọc quân sau khi kéo chạy trong nền. Bản này nhận cửa sổ đã chọn, chưa tự chọn màn hình Windows.

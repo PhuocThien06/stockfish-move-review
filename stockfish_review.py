@@ -41,6 +41,7 @@ from live_capture import (LiveBoardTracker, WindowCaptureStream, align_board,
                           board_crop, infer_turn, recognize_board, reduce_glare,
                           visible_windows)
 from material import DISPLAY_ORDER, material_snapshot
+from board_locator import locate_board
 from window_layout import monitor_work_area, fit_window_bounds
 from opening_guide import fetch_master_opening, get_opening_guide, opening_explanation
 
@@ -383,7 +384,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.07.1 · Nhận hai nước liên tiếp")
+        self.root.title("Stockfish Review · 2026.12.08.1 · Tự tìm bàn cờ")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -1047,7 +1048,7 @@ class ChessReviewApp:
         dialog.geometry("1000x740")
         dialog.transient(self.root)
         dialog.grab_set()
-        ttk.Label(dialog, text="Chọn cửa sổ, khoanh đúng 8×8 ô và đặt lượt đi hiện tại (kể cả giữa ván).",
+        ttk.Label(dialog, text="Chọn cửa sổ, khoanh rộng quanh bàn hoặc bấm Tự tìm bàn; đặt lượt đi hiện tại.",
                   font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12, pady=(10, 5))
         titles = [f"{title[:95]}  [{hwnd}]" for hwnd, title in windows]
         selection = ttk.Combobox(dialog, values=titles, state="readonly")
@@ -1098,7 +1099,7 @@ class ChessReviewApp:
                               "recognized_fen": None})
                 preview.delete("all")
                 preview.create_image(0, 0, image=photo, anchor="nw")
-                status.set("Kéo một hình vuông sát mép bàn cờ; không lấy đồng hồ hoặc danh sách nước.")
+                status.set("Khoanh rộng chứa bàn cờ, hoặc bấm Tự tìm bàn để tìm trong toàn cửa sổ.")
             except Exception as exc:
                 status.set(f"Không chụp được cửa sổ này: {exc}")
 
@@ -1124,7 +1125,8 @@ class ChessReviewApp:
             box = (round(min(x, event.x) / factor), round(min(y, event.y) / factor),
                    round(max(x, event.x) / factor), round(max(y, event.y) / factor))
             try:
-                board_crop(state["image"], box)
+                if min(box[2]-box[0], box[3]-box[1]) < 160:
+                    raise ValueError("Vùng chọn quá nhỏ; hãy khoanh rộng bao quanh toàn bộ bàn cờ.")
             except ValueError as exc:
                 state["box"] = None
                 status.set(str(exc))
@@ -1148,15 +1150,18 @@ class ChessReviewApp:
         turn_selection.pack(side="left")
 
         def read_position(source: Image.Image, box: tuple[int, int, int, int],
-                          *, need_turn: bool) -> tuple[tuple[int, int, int, int], chess.Board, Image.Image]:
-            selected_turn = turn_selection.current()
+                          *, need_turn: bool, selected_turn=None, orientation=None) -> tuple[tuple[int, int, int, int], chess.Board, Image.Image]:
+            if selected_turn is None:
+                selected_turn = turn_selection.current()
+            if orientation is None:
+                orientation = flipped.get()
             if selected_turn:
-                return align_board(source, box, flipped.get(), selected_turn == 1)
+                return locate_board(source, box, orientation, selected_turn == 1)
             try:
-                aligned, board, cropped = align_board(source, box, flipped.get(), chess.WHITE)
+                aligned, board, cropped = locate_board(source, box, orientation, chess.WHITE)
             except ValueError:
-                aligned, board, cropped = align_board(source, box, flipped.get(), chess.BLACK)
-            inferred = infer_turn(cropped, board, flipped.get())
+                aligned, board, cropped = locate_board(source, box, orientation, chess.BLACK)
+            inferred = infer_turn(cropped, board, orientation)
             if inferred is None:
                 if need_turn:
                     raise ValueError("Không xác định được lượt đi từ ảnh. "
@@ -1211,19 +1216,48 @@ class ChessReviewApp:
         def preview_position() -> None:
             if state["image"] is None or state["box"] is None:
                 return
-            try:
-                aligned, board, _ = read_position(state["image"], state["box"],
-                                                  need_turn=False)
-            except ValueError as exc:
-                state["recognized_fen"] = None
-                preview.delete("recognized_preview")
-                status.set(f"Chưa đọc rõ bàn cờ: {exc}")
-                return
-            state["recognized_fen"] = board.board_fen()
-            factor = state["scale"]
-            preview.coords(state["rectangle"], *(value * factor for value in aligned))
-            draw_recognized(board, aligned)
-            status.set("So vị trí đã nhận với bàn gốc; chọn đúng lượt đi rồi bấm Bắt đầu theo dõi.")
+            revision = state.get("recognition_revision", 0) + 1
+            state["recognition_revision"] = revision
+            status.set("Đang tự tìm khung bàn và nhận quân…")
+            begin_button.configure(state="disabled")
+            task = self.live_executor.submit(
+                read_position, state["image"], state["box"], need_turn=False,
+                selected_turn=turn_selection.current(), orientation=flipped.get(),
+            )
+
+            def poll():
+                if not dialog.winfo_exists() or revision != state.get("recognition_revision"):
+                    return
+                if not task.done():
+                    dialog.after(30, poll)
+                    return
+                begin_button.configure(state="normal")
+                try:
+                    aligned, board, _ = task.result()
+                except Exception as exc:
+                    state["recognized_fen"] = None
+                    preview.delete("recognized_preview")
+                    status.set(f"Chưa đọc rõ bàn cờ: {exc}")
+                    return
+                state["box"] = aligned
+                state["recognized_fen"] = board.board_fen()
+                factor = state["scale"]
+                if state["rectangle"] is None:
+                    state["rectangle"] = preview.create_rectangle(0, 0, 1, 1,
+                        outline="#f8b831", width=3)
+                preview.coords(state["rectangle"], *(value * factor for value in aligned))
+                draw_recognized(board, aligned)
+                status.set("Đã tự tìm bàn cờ. Kiểm tra vị trí rồi bấm Bắt đầu theo dõi.")
+            dialog.after(30, poll)
+
+        def auto_find():
+            if state["image"] is None:
+                take_preview()
+            if state["image"] is not None:
+                state["box"] = (0, 0, state["image"].width, state["image"].height)
+                preview_position()
+
+        ttk.Button(buttons, text="Tự tìm bàn", command=auto_find).pack(side="left", padx=6)
 
         flipped.trace_add("write", lambda *_args: preview_position())
         turn_selection.bind("<<ComboboxSelected>>", lambda _event: preview_position())

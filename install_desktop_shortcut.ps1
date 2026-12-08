@@ -1,5 +1,5 @@
 $project = $PSScriptRoot
-$launcher = Join-Path $project 'release-rapid\StockfishReview\StockfishReview.exe'
+$launcher = Join-Path $project 'release-auto\StockfishReview\StockfishReview.exe'
 $icon = Join-Path $project 'assets\stockfish_review.ico'
 
 foreach ($path in @($launcher, $icon)) {
