@@ -74,6 +74,29 @@ class LiveRecoveryTests(unittest.TestCase):
         source.paste(render(board, highlights=(last.from_square, last.to_square)), (80, 80))
         return source
 
+    def test_unknown_history_does_not_restore_castling_rights(self):
+        original = chess.Board("r3k2r/ppp2ppp/8/8/8/8/PPP2PPP/R3K2R w KQkq - 0 1")
+        self._setup_capture(original)
+        detected = original.copy(stack=False)
+        detected.remove_piece_at(chess.A2)
+        # A recognizer sees king/rooks at home and proposes rights; a rebase
+        # must discard that guess because the skipped history is unknown.
+        prepared = (((80, 80, 592, 592), detected, render(detected), False, True), [])
+        self.app._recover_live_position(self._screenshot(original, chess.Move.from_uci("e1e2")), prepared)
+        self.assertEqual(0, self.app.positions[-1].castling_rights)
+        self.assertFalse(any(self.app.positions[-1].is_castling(m)
+                             for m in self.app.positions[-1].legal_moves))
+
+    def test_same_placement_does_not_regrant_lost_castling(self):
+        board = chess.Board("r3k2r/ppp2ppp/8/8/8/8/PPP2PPP/R3K2R w kq - 0 1")
+        self._setup_capture(board)
+        detected = board.copy(stack=False)
+        detected.castling_rights = chess.BB_CORNERS
+        prepared = (((80, 80, 592, 592), detected, render(detected), False, True), [])
+        self.app._recover_live_position(self._screenshot(board, chess.Move.from_uci("e1e2")), prepared)
+        self.assertFalse(self.app.positions[-1].has_kingside_castling_rights(chess.WHITE))
+        self.assertFalse(self.app.positions[-1].has_queenside_castling_rights(chess.WHITE))
+
     def test_recovers_single_missed_move_in_existing_pgn(self) -> None:
         board = chess.Board("rnbqk2r/ppp2ppp/3b1n2/3p4/8/1P3N2/"
                             "PBPP1PPP/RN1QKB1R w KQkq - 0 1")

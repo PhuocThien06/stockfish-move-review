@@ -13,6 +13,7 @@ from pathlib import Path
 from statistics import median
 
 import chess
+import numpy as np
 from PIL import Image, ImageOps, ImageStat
 
 
@@ -49,7 +50,11 @@ class WindowCaptureStream:
         self._ready = threading.Event()
         self._frame: Image.Image | None = None
         self._frames: deque[Image.Image] = deque(maxlen=3)
-        self._last_arrival = 0.0
+        # Full window frames are needed only for preview/recovery. Keep a
+        # longer, much smaller chronological queue of board images for moves.
+        self._board_region: tuple[int, int, int, int] | None = None
+        self._board_frames: deque[Image.Image] = deque(maxlen=160)
+        self._last_board_bytes: bytes | None = None
         self.closed = False
         self._stopped = False
         self._capture = WindowsCapture(
@@ -59,16 +64,9 @@ class WindowCaptureStream:
 
         @self._capture.event
         def on_frame_arrived(frame, _capture_control) -> None:
-            now = time.monotonic()
-            if now - self._last_arrival < 0.04:
-                return
-            self._last_arrival = now
             image = Image.frombytes("RGB", (frame.width, frame.height),
                                     frame.frame_buffer.tobytes(), "raw", "BGRX")
-            with self._lock:
-                self._frame = image
-                self._frames.append(image)
-            self._ready.set()
+            self._on_image(image)
 
         @self._capture.event
         def on_closed() -> None:
@@ -76,6 +74,37 @@ class WindowCaptureStream:
             self._ready.set()
 
         self._control = self._capture.start_free_threaded()
+
+    def _on_image(self, image: Image.Image) -> None:
+        """Retain each changed board frame, even if the UI is still busy."""
+        with self._lock:
+            region = self._board_region
+        board = None
+        board_bytes = None
+        if region is not None:
+            left, top, right, bottom = region
+            if 0 <= left < right <= image.width and 0 <= top < bottom <= image.height:
+                board = image.crop(region).resize((512, 512), Image.Resampling.BILINEAR)
+                board_bytes = board.tobytes()
+        with self._lock:
+            self._frame = image
+            self._frames.append(image)
+            if region == self._board_region and board is not None:
+                if board_bytes != self._last_board_bytes:
+                    self._board_frames.append(board)
+                    self._last_board_bytes = board_bytes
+        self._ready.set()
+
+    def set_board_region(self, region: tuple[int, int, int, int]) -> None:
+        with self._lock:
+            self._board_region = region
+            self._board_frames.clear()
+            self._last_board_bytes = None
+
+    def drain_boards(self, limit: int = 48) -> list[Image.Image]:
+        with self._lock:
+            return [self._board_frames.popleft()
+                    for _ in range(min(limit, len(self._board_frames)))]
 
     def latest(self, timeout: float = 0) -> Image.Image:
         if not self._ready.wait(timeout):
@@ -124,9 +153,10 @@ def reduce_glare(image: Image.Image) -> Image.Image:
 
 def _cell_signature(cell: Image.Image) -> bytes:
     cell = ImageOps.grayscale(cell.crop((6, 6, 58, 58)))
-    pixels = list(cell.resize((26, 26), Image.Resampling.BILINEAR).tobytes())
-    background = sorted(pixels)[len(pixels) // 2]
-    return bytes(max(0, min(255, value - background + 128)) for value in pixels)
+    pixels = np.frombuffer(cell.resize((26, 26), Image.Resampling.BILINEAR).tobytes(),
+                           dtype=np.uint8).astype(np.int16)
+    background = np.partition(pixels, len(pixels)//2)[len(pixels)//2]
+    return np.clip(pixels - background + 128, 0, 255).astype(np.uint8).tobytes()
 
 
 def _signature(image: Image.Image, flipped: bool) -> list[bytes]:
@@ -143,7 +173,14 @@ def _signature(image: Image.Image, flipped: bool) -> list[bytes]:
     return signatures
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=12)
+def _sprite(color: str, symbol: str) -> Image.Image:
+    path = Path(__file__).resolve().parent / "pieces" / f"{color}{symbol}.png"
+    with Image.open(path) as image:
+        return image.convert("RGBA")
+
+
+@lru_cache(maxsize=32)
 def _piece_templates(light: tuple[int, int, int],
                      dark: tuple[int, int, int]) -> dict[bool, dict[str, bytes]]:
     sprites = Path(__file__).resolve().parent / "pieces"
@@ -152,7 +189,7 @@ def _piece_templates(light: tuple[int, int, int],
         templates = {".": _cell_signature(Image.new("RGB", (64, 64), background))}
         for color in "wb":
             for symbol in "PNBRQK":
-                sprite = Image.open(sprites / f"{color}{symbol}.png").convert("RGBA")
+                sprite = _sprite(color, symbol)
                 cell = Image.new("RGB", (64, 64), background)
                 cell.paste(sprite, (0, 0), sprite)
                 templates[symbol if color == "w" else symbol.lower()] = _cell_signature(cell)
@@ -219,16 +256,16 @@ def _robust_piece(signature: bytes, templates: dict[str, bytes],
                          and red - blue > 110))
     if sum(keep) < 300:
         raise ValueError("Mũi tên che gần hết ô cờ.")
-    observed = [value - 128 for value, visible in zip(signature, keep) if visible]
+    mask = np.asarray(keep, dtype=bool)
+    observed = np.frombuffer(signature, dtype=np.uint8).astype(np.float64)[mask] - 128
     scores = []
     for symbol, sample in templates.items():
-        pattern = [value - 128 for value, visible in zip(sample, keep) if visible]
-        denominator = sum(value * value for value in pattern)
-        scale = (sum(a * b for a, b in zip(observed, pattern)) / denominator
-                 if denominator else 0.0)
+        pattern = np.frombuffer(sample, dtype=np.uint8).astype(np.float64)[mask] - 128
+        denominator = float(np.sum(pattern * pattern))
+        scale = float(np.sum(observed * pattern)) / denominator if denominator else 0.0
         if denominator and not .2 <= scale <= 1.5:
             continue
-        distance = sum(abs(a - scale * b) for a, b in zip(observed, pattern)) / len(observed)
+        distance = float(np.mean(np.abs(observed - scale * pattern)))
         scores.append((distance, symbol))
     scores.sort()
     if len(scores) == 1 and scores[0][1] == "." and scores[0][0] < 3:
@@ -272,12 +309,19 @@ def _recognize_neo_board(image: Image.Image, flipped: bool, turn: chess.Color,
     backgrounds = _square_backgrounds(image, flipped)
     templates = _piece_templates(*backgrounds)
     red_fills = _red_fill_squares(image, flipped)
-    frame = image.resize((512, 512), Image.Resampling.BILINEAR) if robust else None
+    frame = image.resize((512, 512), Image.Resampling.BILINEAR).convert("RGB")
+    highlighted = _highlighted_squares(frame, flipped) or set()
     # White pieces can have very small margins against clipped HDR whites.
     min_margin = 0.4 if min(backgrounds[0]) >= 245 else 3
     position = chess.Board(None)
     for square, signature in enumerate(_signature(image, flipped)):
         dark = (chess.square_file(square) + chess.square_rank(square)) % 2 == 0
+        square_templates = templates[dark]
+        if square in highlighted:
+            file_, rank_ = chess.square_file(square), chess.square_rank(square)
+            col, row = (7-file_ if flipped else file_), (rank_ if flipped else 7-rank_)
+            background = frame.getpixel((col*64+4, row*64+4))
+            square_templates = _piece_templates(background, background)[False]
         if robust:
             file_ = chess.square_file(square)
             rank_ = chess.square_rank(square)
@@ -285,7 +329,7 @@ def _recognize_neo_board(image: Image.Image, flipped: bool, turn: chess.Color,
             row = rank_ if flipped else 7 - rank_
             cell = frame.crop((col * 64, row * 64, col * 64 + 64, row * 64 + 64))
             try:
-                symbol = _robust_piece(signature, templates[dark], cell)
+                symbol = _robust_piece(signature, square_templates, cell)
             except ValueError as exc:
                 raise ValueError(f"Không nhận rõ quân ở ô {chess.square_name(square)}; "
                                  "hãy khoanh sát vùng 8×8 và để quân cờ hiện rõ.") from exc
@@ -298,7 +342,7 @@ def _recognize_neo_board(image: Image.Image, flipped: bool, turn: chess.Color,
                 position.set_piece_at(square, chess.Piece.from_symbol(symbol))
             continue
         scores = sorted((_difference(signature, sample), symbol)
-                        for symbol, sample in templates[dark].items())
+                        for symbol, sample in square_templates.items())
         (distance, symbol), (second, _) = scores[:2]
         if distance > 35 or second - distance < min_margin:
             raise ValueError(f"Không nhận rõ quân ở ô {chess.square_name(square)}; "
@@ -334,21 +378,28 @@ def _visible_neo_pieces(image: Image.Image, flipped: bool,
     backgrounds = _square_backgrounds(image, flipped)
     templates = _piece_templates(*backgrounds)
     min_margin = 0.4 if min(backgrounds[0]) >= 245 else 3
-    frame = image.resize((512, 512), Image.Resampling.BILINEAR) if robust else None
+    frame = image.resize((512, 512), Image.Resampling.BILINEAR).convert("RGB")
+    highlighted = _highlighted_squares(frame, flipped) or set()
     pieces = {}
     for square, signature in enumerate(_signature(image, flipped)):
         if square in obscured:
             continue
         dark = (chess.square_file(square) + chess.square_rank(square)) % 2 == 0
+        square_templates = templates[dark]
+        if square in highlighted:
+            file_, rank_ = chess.square_file(square), chess.square_rank(square)
+            col, row = (7-file_ if flipped else file_), (rank_ if flipped else 7-rank_)
+            background = frame.getpixel((col*64+4, row*64+4))
+            square_templates = _piece_templates(background, background)[False]
         if robust:
             file_, rank_ = chess.square_file(square), chess.square_rank(square)
             col = 7 - file_ if flipped else file_
             row = rank_ if flipped else 7 - rank_
             cell = frame.crop((col * 64, row * 64, col * 64 + 64, row * 64 + 64))
-            symbol = _robust_piece(signature, templates[dark], cell)
+            symbol = _robust_piece(signature, square_templates, cell)
         else:
             scores = sorted((_difference(signature, sample), symbol)
-                            for symbol, sample in templates[dark].items())
+                            for symbol, sample in square_templates.items())
             (distance, symbol), (second, _) = scores[:2]
             if distance > 35 or second - distance < min_margin:
                 raise ValueError(f"Không nhận rõ quân ở ô {chess.square_name(square)}.")
@@ -481,7 +532,9 @@ def align_board(image: Image.Image, box: tuple[int, int, int, int],
 
 
 def _difference(first: bytes, second: bytes) -> float:
-    return sum(abs(a - b) for a, b in zip(first, second)) / len(first)
+    a = np.frombuffer(first, dtype=np.uint8).astype(np.int16)
+    b = np.frombuffer(second, dtype=np.uint8)
+    return float(np.mean(np.abs(a - b)))
 
 
 def _highlighted_squares(image: Image.Image, flipped: bool) -> set[int] | None:

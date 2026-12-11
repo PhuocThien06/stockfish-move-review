@@ -1,6 +1,6 @@
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import chess
 import chess.engine
@@ -106,21 +106,25 @@ class OpeningGuideTests(unittest.TestCase):
         opponent_explanation = opening_explanation(positions, chess.WHITE, guide=guide, engine_move=move)
         self.assertNotIn("Stockfish ưu tiên", opponent_explanation)
 
-    def test_reuses_analysed_reply_without_an_extra_engine_search(self):
+    def test_current_position_search_replaces_stale_analysed_reply(self):
         positions = play("e4", "e5", "Nh3")
         before, current = positions[-2:]
         move = before.parse_san("Nh3")
         reply = current.parse_san("d5")
+        fresh = current.parse_san("Nc6")
         score = chess.engine.PovScore(chess.engine.Cp(30), chess.WHITE)
         assessment = {
             "category": "good", "white_score": score, "white_ep": 0.52,
             "best_prior": "Nf3", "ep_loss": 0.01, "mate": False,
             "cp_loss": 20, "played_pv": [move, reply],
         }
+        engine = Mock()
+        engine.analyse.return_value = {"score": score, "pv": [fresh]}
         with patch("analysis_core.assess_move", return_value=assessment):
-            result = analyze_position(None, before, move, current, False, 1.0)
-        self.assertEqual(reply, result["next_best_move"])
-        self.assertEqual([reply], result["next_best_line"])
+            result = analyze_position(engine, before, move, current, False, 1.0)
+        self.assertEqual(fresh, result["next_best_move"])
+        self.assertEqual([fresh], result["next_best_line"])
+        engine.analyse.assert_called_once()
 
     def test_unknown_turn_hides_engine_plan(self):
         positions = play("e4", "e5", "Nh3")

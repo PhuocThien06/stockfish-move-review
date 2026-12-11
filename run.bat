@@ -1,3 +1,3 @@
 @echo off
 cd /d "%~dp0"
-start "" "release-auto\StockfishReview\StockfishReview.exe"
+start "" "release-fast3\StockfishReview\StockfishReview.exe"

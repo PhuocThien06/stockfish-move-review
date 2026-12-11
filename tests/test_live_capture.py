@@ -1,12 +1,15 @@
 """Synthetic Neo-board frames exercise move recognition without screen access."""
 
 from pathlib import Path
+from collections import deque
+import threading
 import unittest
 
 import chess
 from PIL import Image, ImageDraw
 
-from live_capture import (LiveBoardTracker, _highlighted_squares, align_board,
+from live_capture import (LiveBoardTracker, WindowCaptureStream,
+                          _highlighted_squares, align_board,
                           infer_turn, recognize_board)
 
 
@@ -60,6 +63,53 @@ def annotate(image: Image.Image, red: tuple[int, ...] = (),
 
 
 class LiveCaptureTests(unittest.TestCase):
+    def test_capture_queue_keeps_rapid_distinct_board_frames_in_order(self):
+        # Bypass the Windows device and feed frames as fast as its callback can.
+        stream = WindowCaptureStream.__new__(WindowCaptureStream)
+        stream._lock = threading.Lock()
+        stream._ready = threading.Event()
+        stream._frame = None
+        stream._frames = deque(maxlen=3)
+        stream._board_region = None
+        stream._board_frames = deque(maxlen=160)
+        stream._last_board_bytes = None
+        stream.set_board_region((16, 16, 528, 528))
+        board = chess.Board()
+        expected = []
+        for san in ("e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5"):
+            move = board.push_san(san)
+            image = render(board, highlights=(move.from_square, move.to_square))
+            expected.append(image.tobytes())
+            window = Image.new("RGB", (544, 544), "#222222")
+            window.paste(image, (16, 16))
+            stream._on_image(window)
+            stream._on_image(window)  # Duplicate desktop frames need no slot.
+        self.assertEqual(expected, [item.tobytes() for item in stream.drain_boards()])
+        self.assertEqual([], stream.drain_boards())
+
+    def test_real_green_highlight_does_not_hide_knight(self):
+        with Image.open(Path(__file__).parent / "fixtures/green_highlight_knight.png") as image:
+            expected = "rnbqk1nr/ppp1ppbp/6p1/8/3PN3/5N2/PPP2PPP/R1BQKB1R"
+            for robust in (False, True):
+                board = recognize_board(image, False, chess.BLACK, robust=robust)
+                self.assertEqual(expected, board.board_fen())
+                self.assertEqual(chess.BLACK, infer_turn(image, board, False))
+
+    def test_rapid_sequence_retains_history_before_images_settle(self):
+        board = chess.Board()
+        tracker = LiveBoardTracker(board.copy(), False)
+        tracker.observe(render(board), now=0)
+        expected = []
+        recorded = []
+        for index, san in enumerate(("e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5"), 1):
+            move = board.push_san(san)
+            expected.append(move)
+            frame = render(board, highlights=(move.from_square, move.to_square))
+            recorded.extend(tracker.observe(frame, now=index*.06))
+        recorded.extend(tracker.observe(frame, now=1))
+        self.assertEqual(expected, recorded)
+        self.assertEqual(board.fen(), tracker.board.fen())
+
     def test_reply_before_first_move_confirmation_keeps_both_moves(self):
         board = chess.Board()
         tracker = LiveBoardTracker(board.copy(), False)

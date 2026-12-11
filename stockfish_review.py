@@ -275,6 +275,13 @@ def _observe_live_frames(tracker, sources, region):
     return moves
 
 
+def _observe_board_frames(tracker, boards):
+    moves = []
+    for board in boards:
+        moves.extend(tracker.observe(board))
+    return moves
+
+
 def _read_live_recovery(
     source: Image.Image,
     selection: tuple[int, int, int, int],
@@ -343,7 +350,7 @@ def _read_live_recovery(
         for source_flipped in (tracker_flipped, not tracker_flipped):
             for turn in (tracker_turn, not tracker_turn):
                 try:
-                    aligned, board, frame = align_board(source, selection,
+                    aligned, board, frame = locate_board(source, selection,
                                                         source_flipped, turn)
                 except ValueError:
                     continue
@@ -384,7 +391,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.08.1 · Tự tìm bàn cờ")
+        self.root.title("Stockfish Review · 2026.12.11.3 · Theo dõi ảnh liên tục")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -1335,6 +1342,10 @@ class ChessReviewApp:
                             starting_board: chess.Board,
                             selected_box: tuple[int, int, int, int] | None = None) -> None:
         self._new_game()
+        if starting_board.board_fen() != chess.STARTING_BOARD_FEN:
+            # Placement alone cannot establish historical castling rights.
+            starting_board.castling_rights = 0
+            starting_board.ep_square = None
         self.flipped = flipped
         self.live_moves = self.moves
         self.live_positions = [starting_board]
@@ -1344,6 +1355,7 @@ class ChessReviewApp:
         self.live_turn_uncertain = False
         self.live_tracker = LiveBoardTracker(starting_board.copy(stack=True), flipped)
         self.live_tracker.observe(first_frame)
+        stream.set_board_region(box)
         self.live_stream = stream
         self.live_window = hwnd
         self.live_region = box
@@ -1402,15 +1414,21 @@ class ChessReviewApp:
         try:
             if self.live_stream.closed:
                 raise OSError("Cửa sổ nguồn đã đóng.")
-            frames = self.live_stream.drain(128)
-            source = frames[-1] if frames else self.live_stream.latest()
             now = time.monotonic()
-            recovering = self.live_turn_uncertain or (
-                tracker.unmatched_frames >= LIVE_RECOVERY_STABLE_FRAMES
-                and now >= self.live_recovery_after)
-            if self.live_turn_uncertain and now < self.live_recovery_after:
+            if (getattr(self, "live_turn_uncertain", False)
+                    and now < getattr(self, "live_recovery_after", 0.0)):
                 self.live_job = self.root.after(120, self._capture_live_tick)
                 return
+            buffered = isinstance(self.live_stream, WindowCaptureStream)
+            if buffered:
+                frames = self.live_stream.drain_boards(48)
+                source = self.live_stream.latest()
+            else:
+                frames = self.live_stream.drain(128)
+                source = frames[-1] if frames else self.live_stream.latest()
+            recovering = self.live_turn_uncertain or ((not buffered or not frames) and (
+                tracker.unmatched_frames >= LIVE_RECOVERY_STABLE_FRAMES
+                and now >= self.live_recovery_after))
             if recovering:
                 self.live_recovery_after = now + (0.7 if self.live_turn_uncertain else 2.0)
                 selection = self.live_selection_region or self.live_region
@@ -1424,8 +1442,13 @@ class ChessReviewApp:
                 )
                 self.live_processing_kind = "recovery"
             else:
-                self.live_processing = self.live_executor.submit(
-                    _observe_live_frames, tracker, frames or [source], self.live_region)
+                if buffered:
+                    boards = frames or [board_crop(source, self.live_region)]
+                    self.live_processing = self.live_executor.submit(
+                        _observe_board_frames, tracker, boards)
+                else:
+                    self.live_processing = self.live_executor.submit(
+                        _observe_live_frames, tracker, frames or [source], self.live_region)
                 self.live_processing_kind = "observe"
             self.live_processing_source = source
             self.live_processing_tracker = tracker
@@ -1450,6 +1473,7 @@ class ChessReviewApp:
         if tracker is None or selection is None or self.live_positions is None:
             return
         live_positions = self.live_positions
+        previous_region = self.live_region
         if prepared is None:
             found, recovered = _read_live_recovery(
                 source, selection, self.live_region, tracker.flipped,
@@ -1477,6 +1501,9 @@ class ChessReviewApp:
             self.live_tracker = LiveBoardTracker(live_positions[-1].copy(stack=True),
                                                  source_flipped)
             self.live_tracker.observe(frame)
+            if (isinstance(self.live_stream, WindowCaptureStream)
+                    and aligned != previous_region):
+                self.live_stream.set_board_region(aligned)
             if not self.live_branch_active:
                 if self.flipped != source_flipped:
                     self.flipped = source_flipped
@@ -1501,11 +1528,16 @@ class ChessReviewApp:
             self.live_tracker = LiveBoardTracker(self.live_positions[-1].copy(stack=True),
                                                  source_flipped)
             self.live_tracker.observe(frame)
+            if (isinstance(self.live_stream, WindowCaptureStream)
+                    and aligned != previous_region):
+                self.live_stream.set_board_region(aligned)
             self.live_status_var.set(f"Đã khôi phục {len(recovered)} nước từ ảnh "
                                      "và tiếp tục theo dõi trong cùng PGN.")
             return
         # The screenshot is reliable, but the missing plies are unknown. Keep
         # the saved PGN intact and start a new segment from the visible FEN.
+        board.castling_rights = 0
+        board.ep_square = None
         if self.live_branch_active:
             self.accuracy_live_reset_pending = True
         else:
@@ -1536,6 +1568,9 @@ class ChessReviewApp:
             self.ply = 0
         self.live_tracker = LiveBoardTracker(board.copy(stack=True), source_flipped)
         self.live_tracker.observe(frame)
+        if (isinstance(self.live_stream, WindowCaptureStream)
+                and aligned != previous_region):
+            self.live_stream.set_board_region(aligned)
         if not self.live_branch_active:
             self._update_favorite_button()
             self._fill_moves()
@@ -1546,7 +1581,7 @@ class ChessReviewApp:
         else:
             prefix = "Đã giữ PGN trước" if previous_saved else "Đã bắt đầu PGN mới"
             self.live_status_var.set(f"{prefix} và tiếp tục từ vị trí hiện tại; "
-                                     "những nước bị bỏ lỡ không được tự đoán.")
+                                     "lịch sử bị đứt, quyền nhập thành chưa rõ nên đã tắt.")
 
     def _apply_live_move(self, move: chess.Move) -> None:
         if self.live_positions is None or self.live_moves is None:
