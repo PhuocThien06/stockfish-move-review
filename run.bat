@@ -1,3 +1,3 @@
 @echo off
 cd /d "%~dp0"
-start "" "release-school5\StockfishReview\StockfishReview.exe"
+start "" "release-school6\StockfishReview\StockfishReview.exe"

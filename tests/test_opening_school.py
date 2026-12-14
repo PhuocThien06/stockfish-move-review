@@ -36,6 +36,10 @@ class OpeningSchoolTests(unittest.TestCase):
         self.assertEqual(len(lines), sum(len(variations)
                          for chapters in grouped.values()
                          for variations in chapters.values()))
+        self.assertLessEqual(max(len(chapters) for chapters in grouped.values()), 13)
+        sicilian = grouped["Sicilian Defense"]
+        self.assertEqual(13, len(sicilian))
+        self.assertGreaterEqual(len(next(iter(sicilian.values()))[0].sans), 20)
         sample = next(line for line in lines if line.name.startswith("Sicilian Defense:"))
         self.assertEqual("Sicilian Defense", opening_family(sample))
         self.assertTrue(opening_chapter(sample))
@@ -138,6 +142,38 @@ class OpeningSchoolTests(unittest.TestCase):
                 self.assertNotIn(progress_key(italian_line), school.progress)
                 self.assertIn(progress_key(other_line), school.progress)
                 self.assertEqual(school.chapter, next(iter(italian)))
+            finally:
+                school.destroy()
+                root.destroy()
+
+    @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
+    def test_drag_moves_piece_and_wrong_move_shows_feedback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            school = OpeningSchool(root, Path(folder),
+                                   Path(__file__).resolve().parents[1] / "pieces")
+            school.withdraw()
+            try:
+                school.line = OpeningLine("C50", "Italian Game", ("e4", "e5"))
+                school.side_var.set("Trắng")
+                school._toggle_practice()
+
+                def event(file, rank):
+                    return type("Event", (), {"x": file * 60 + 30,
+                                               "y": (7-rank) * 60 + 30})()
+
+                school._press_board(event(4, 1))
+                school._drag_board(event(4, 2))
+                school._release_board(event(4, 2))
+                self.assertEqual(0, school.ply)
+                self.assertIn("SAI BIẾN", school.feedback.get())
+                self.assertIn("e4", school.feedback.get())
+                school._press_board(event(4, 1))
+                school._drag_board(event(4, 3))
+                school._release_board(event(4, 3))
+                self.assertEqual(1, school.ply)
+                self.assertIn("ĐÚNG", school.feedback.get())
             finally:
                 school.destroy()
                 root.destroy()

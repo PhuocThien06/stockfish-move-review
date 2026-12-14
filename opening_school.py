@@ -39,10 +39,59 @@ def opening_chapter(line: OpeningLine) -> str:
     return detail.split(",", 1)[0].strip() or "Dòng chính"
 
 
+def course_lesson(line: OpeningLine) -> str:
+    """Group named positions into teachable themes instead of one lesson per name."""
+    chapter = opening_chapter(line)
+    if opening_family(line) != "Sicilian Defense":
+        return chapter
+    name = chapter.casefold()
+    themes = (
+        ("01 · Sicilian Mở: Najdorf và nền tảng", ("dòng chính", "open", "old sicilian", "modern variations", "najdorf")),
+        ("02 · Sicilian Kín và Grand Prix", ("closed", "grand prix", "big clamp")),
+        ("03 · Alapin: 2.c3", ("alapin", "heidenfeld")),
+        ("04 · Gambit Smith–Morra và Wing", ("smith-morra", "wing gambit")),
+        ("05 · Rossolimo và Moscow", ("rossolimo", "moscow")),
+        ("06 · Dragon và Accelerated Dragon", ("dragon", "pterodactyl")),
+        ("07 · Scheveningen", ("scheveningen", "keres")),
+        ("08 · Classical, Richter–Rauzer và Sozin", ("classical", "richter-rauzer", "sozin", "velimirovic")),
+        ("09 · Taimanov, Kan và Paulsen", ("taimanov", "kan variation", "paulsen")),
+        ("10 · Pelikan và Kalashnikov", ("pelikan", "kalashnikov", "löwenthal")),
+        ("11 · Four Knights và O’Kelly", ("four knights", "o'kelly", "nimzowitsch")),
+        ("12 · Các hướng tấn công khác", ("attack", "gambit", "variation")),
+    )
+    for title, keywords in themes:
+        if any(re.search(r"(?<!\w)" + re.escape(keyword) + r"(?!\w)", name)
+               for keyword in keywords):
+            return title
+    return "13 · Các nhánh ít gặp"
+
+
+def _organize_lessons(family: str, chapters: dict[str, list[OpeningLine]]) -> dict[str, list[OpeningLine]]:
+    """Limit navigation depth without removing any source variation."""
+    if family == "Sicilian Defense":
+        ordered = sorted(chapters.items())
+    elif len(chapters) <= 12:
+        ordered = sorted(chapters.items(), key=lambda item: (
+            -max(len(line.sans) for line in item[1]), -len(item[1]), item[0]))
+    else:
+        ranked = sorted(chapters.items(), key=lambda item: (
+            -len(item[1]), -max(len(line.sans) for line in item[1]), item[0]))
+        anchors = ranked[:10]
+        extra = ranked[10:]
+        first = [line for chapter, lines in extra if chapter[:1].casefold() <= "m" for line in lines]
+        second = [line for chapter, lines in extra if chapter[:1].casefold() > "m" for line in lines]
+        ordered = anchors + ([('Các nhánh khác · A–M', first)] if first else []) + (
+            [('Các nhánh khác · N–Z', second)] if second else [])
+    return {title: sorted(variations, key=lambda line: (-len(line.sans), line.name))
+            for title, variations in ordered}
+
+
 def grouped_openings(lines: list[OpeningLine]) -> dict[str, dict[str, list[OpeningLine]]]:
     groups: dict[str, dict[str, list[OpeningLine]]] = {}
     for line in lines:
-        groups.setdefault(opening_family(line), {}).setdefault(opening_chapter(line), []).append(line)
+        groups.setdefault(opening_family(line), {}).setdefault(course_lesson(line), []).append(line)
+    for family, chapters in list(groups.items()):
+        groups[family] = _organize_lessons(family, chapters)
     return groups
 
 
@@ -85,7 +134,10 @@ def guided_move(line: OpeningLine, ply: int, side: str) -> chess.Move | None:
 
 def lesson_for(line: OpeningLine, ply: int) -> str:
     if ply == 0:
+        note = ("Đây là mốc nhận diện tên khai cuộc, chưa phải một biến dài. "
+                if ":" not in line.name else "")
         return (f"{line.eco} · {line.name}\n\n"
+                + note +
                 "Bấm Tiếp để xem từng nước. Chọn Luyện để tự đi các nước trên bàn; "
                 "đối phương sẽ đáp theo đúng biến đang học. Bạn có thể tìm một biến khác bất cứ lúc nào.")
     before = position_at(line, ply - 1)
@@ -122,6 +174,8 @@ class OpeningSchool(tk.Toplevel):
         self.line: OpeningLine | None = None
         self.ply = 0
         self.selected: int | None = None
+        self.drag_start: tuple[int, int] | None = None
+        self.drag_moved = False
         self.practice = False
         self.knowledge_test = False
         self.practice_side = "Cả hai"
@@ -254,8 +308,15 @@ class OpeningSchool(tk.Toplevel):
         content = tk.Frame(body, bg=PALETTE["panel"], padx=16, pady=12)
         content.pack(side="left", fill="both", expand=True)
         self.board = tk.Canvas(content, width=480, height=480, highlightthickness=0)
+        self.feedback = tk.StringVar()
+        self.feedback_label = tk.Label(content, textvariable=self.feedback, bg=PALETTE["panel"],
+                                       fg="#f0ca75", font=("Segoe UI", 11, "bold"),
+                                       anchor="w", wraplength=520, justify="left")
+        self.feedback_label.pack(fill="x", pady=(0, 6))
         self.board.pack(anchor="center")
-        self.board.bind("<Button-1>", self._click_board)
+        self.board.bind("<ButtonPress-1>", self._press_board)
+        self.board.bind("<B1-Motion>", self._drag_board)
+        self.board.bind("<ButtonRelease-1>", self._release_board)
         actions = tk.Frame(content, bg=PALETTE["panel"])
         actions.pack(fill="x", pady=(12, 8))
         self.back_button = self._button(actions, "‹ Trước", self._back)
@@ -506,8 +567,8 @@ class OpeningSchool(tk.Toplevel):
         self.filtered = self.groups[self.family][chapter]
         self.listbox.delete(0, "end")
         for line in self.filtered:
-            detail = line.name.partition(":")[2].strip() or "Dòng chính"
-            self.listbox.insert("end", f"{line.eco}  {detail} · {len(line.sans)} nước")
+            detail = line.name.partition(":")[2].strip() or "Mốc nhận diện khai cuộc"
+            self.listbox.insert("end", f"{line.eco}  {detail} · {len(line.sans)} lượt đi")
         self.study_heading.configure(text=f"{chapter} · {len(self.filtered)} biến")
         self.chapters_view.pack_forget()
         self.study_view.pack(fill="both", expand=True, before=self.status_label)
@@ -569,6 +630,7 @@ class OpeningSchool(tk.Toplevel):
         self.line = self.filtered[selection[0]]
         self.ply = 0
         self.selected = None
+        self.feedback.set("")
         self.practice = False
         self.knowledge_test = False
         self.player_moves_done = 0
@@ -607,6 +669,7 @@ class OpeningSchool(tk.Toplevel):
         self.player_moves_done = 0
         self.ply = 0
         self.selected = None
+        self.feedback.set("")
         self._update_session_buttons()
         self._render()
         self._queue_reply()
@@ -626,6 +689,7 @@ class OpeningSchool(tk.Toplevel):
         self.test_mistakes = 0
         self.ply = 0
         self.selected = None
+        self.feedback.set("")
         self._update_session_buttons()
         self._render()
         if self.knowledge_test:
@@ -639,6 +703,40 @@ class OpeningSchool(tk.Toplevel):
         state = "disabled" if self.knowledge_test else "normal"
         self.back_button.configure(state=state)
         self.next_button.configure(state=state)
+
+    def _press_board(self, event):
+        self.drag_start = (event.x, event.y)
+        self.drag_moved = False
+        self._click_board(event)
+
+    def _drag_board(self, event):
+        if self.drag_start is None or self.selected is None or not self.practice:
+            return
+        if abs(event.x - self.drag_start[0]) + abs(event.y - self.drag_start[1]) < 9:
+            return
+        self.drag_moved = True
+        self.board.delete("drag_piece")
+        board = position_at(self.line, self.ply)
+        piece = board.piece_at(self.selected)
+        if piece is None or piece.color != board.turn:
+            return
+        self.board.itemconfigure(f"piece_{self.selected}", state="hidden")
+        key = ("w" if piece.color else "b") + piece.symbol().upper()
+        sprite = self.images.get(key)
+        if sprite is not None:
+            self.board.create_image(event.x, event.y, image=sprite, tags="drag_piece")
+        else:
+            self.board.create_text(event.x, event.y, text=piece.symbol(),
+                                   font=("Segoe UI Symbol", 28), tags="drag_piece")
+
+    def _release_board(self, event):
+        self.board.delete("drag_piece")
+        if self.selected is not None:
+            self.board.itemconfigure(f"piece_{self.selected}", state="normal")
+        if self.drag_moved:
+            self._click_board(event)
+        self.drag_start = None
+        self.drag_moved = False
 
     def _click_board(self, event):
         if not self.practice or not self.line or self.ply >= len(self.line.sans):
@@ -657,18 +755,28 @@ class OpeningSchool(tk.Toplevel):
                 self.selected = square
                 self._render()
             return
+        piece = board.piece_at(square)
+        if piece and piece.color == board.turn:
+            self.selected = square
+            self._render()
+            return
         chosen = chess.Move(self.selected, square, expected.promotion)
         self.selected = None
         if chosen != expected:
             if self.knowledge_test:
                 self.test_mistakes += 1
                 self.status.set(f"Chưa đúng · {self.test_mistakes} lần sai. Tự nghĩ và thử lại.")
+                self.feedback.set(f"SAI NƯỚC · {self.test_mistakes} lần sai. Hãy tự tìm nước đúng rồi thử lại.")
             else:
                 self.status.set("Nước này chưa thuộc biến đang học. Hãy thử lại hoặc bấm Tiếp để xem đáp án.")
+                self.feedback.set(f"SAI BIẾN · Nước đúng trong bài này là {board.san(expected)}. Hãy thử lại.")
+            self.feedback_label.configure(fg="#ff927f")
             self._render()
             return
         self.ply += 1
         self.player_moves_done += 1
+        self.feedback.set(f"ĐÚNG · {board.san(expected)}")
+        self.feedback_label.configure(fg="#a8d887")
         if self.ply == len(self.line.sans):
             self._complete_practice()
         else:
@@ -700,10 +808,12 @@ class OpeningSchool(tk.Toplevel):
                         except OSError:
                             self.images[key] = None
                     if self.images[key] is not None:
-                        self.board.create_image(x, y, image=self.images[key], anchor="nw")
+                        self.board.create_image(x, y, image=self.images[key], anchor="nw",
+                                                tags=f"piece_{square}")
                     else:
                         self.board.create_text(x + 30, y + 30, text=piece.symbol(),
-                                               font=("Segoe UI Symbol", 28))
+                                               font=("Segoe UI Symbol", 28),
+                                               tags=f"piece_{square}")
         if self.practice and not self.knowledge_test and self.line:
             hint = guided_move(self.line, self.ply, self.practice_side)
             if hint is not None:

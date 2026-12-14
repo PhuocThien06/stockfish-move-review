@@ -107,3 +107,5 @@ Bản 2026.12.14.3 thêm mũi tên hướng dẫn nước của người học t
 Bản 2026.12.14.4 chuyển mục **Cách bạn muốn học** ra trang danh mục khóa, trước các thẻ khai cuộc. Chọn phong cách và bên muốn học ở đó trước khi mở khóa; màn hình học từng biến dành trọn diện tích cho bàn cờ và bài giảng. Bản chạy ở `D:\Chess\release-school4\StockfishReview\StockfishReview.exe`.
 
 Bản 2026.12.14.5 bỏ khung HLV Bruno và nút hỏi HLV khỏi màn hình phân tích, đồng thời cho danh sách nước và đánh giá dùng hết chiều rộng vùng bên phải. Ẩn nút bật/tắt Full công suất và bật chế độ phân tích đầy đủ mặc định. Bản chạy ở `D:\Chess\release-school5\StockfishReview\StockfishReview.exe`.
+
+Bản 2026.12.14.6 hỗ trợ kéo thả quân trong phần luyện biến và báo rõ nước đi sai ngay cạnh bàn cờ. Thư viện gom các tên biến thành bài học theo chủ đề để điều hướng gọn hơn; Sicilian có 13 bài, ưu tiên biến dài trước và đặt mốc nhận diện ngắn ở cuối danh sách. Cả 3.865 biến gốc vẫn được giữ nguyên và tiến độ đã lưu vẫn dùng được. Bản chạy ở `D:\Chess\release-school6\StockfishReview\StockfishReview.exe`.

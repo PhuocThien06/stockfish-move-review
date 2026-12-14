@@ -392,7 +392,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.14.5 · Giao diện phân tích gọn hơn")
+        self.root.title("Stockfish Review · 2026.12.14.6 · Luyện khai cuộc theo bài")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
