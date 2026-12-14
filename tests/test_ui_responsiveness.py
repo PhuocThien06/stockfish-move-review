@@ -62,6 +62,14 @@ class UiResponsivenessTests(unittest.TestCase):
             self.assertEqual("break", self.app._scroll_under_pointer(event))
         scroll.assert_called_once_with(-1, "units")
 
+    def test_coach_panel_and_power_toggle_are_hidden_with_full_analysis_on(self) -> None:
+        self.assertTrue(self.app.full)
+        self.assertFalse(self.app.coach_idle.winfo_manager())
+        self.assertFalse(self.app.coach_button.winfo_manager())
+        self.assertFalse(self.app.full_button.winfo_manager())
+        self.assertFalse(self.app.coach_overview_label.master.winfo_manager())
+        self.assertEqual("both", self.app.review_sidebar.pack_info()["fill"])
+
     def test_search_name_is_saved_before_a_failed_network_sync(self) -> None:
         scratch = Path(__file__).resolve().parents[1] / "work"
         scratch.mkdir(exist_ok=True)

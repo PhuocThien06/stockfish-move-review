@@ -105,3 +105,5 @@ Bản 2026.12.14.2 đổi sang nền nâu than dịu. Thư viện được chia 
 Bản 2026.12.14.3 thêm mũi tên hướng dẫn nước của người học trong **Luyện biến này**; bên đối diện tự đáp theo biến. **Kiểm tra kiến thức** ẩn mũi tên và lời giải, chấm theo số lần thử sai; đạt từ 80% mới ghi tiến độ. **Ôn lại bài** xóa tiến độ của bài đang mở, **Ôn lại khóa** xóa tiến độ của đúng họ khai cuộc đó rồi mở bài đầu; các khóa khác giữ nguyên. Con lăn chuột cuộn nội dung hoặc chuyển trang danh mục. Bản chạy ở `D:\Chess\release-school3\StockfishReview\StockfishReview.exe`.
 
 Bản 2026.12.14.4 chuyển mục **Cách bạn muốn học** ra trang danh mục khóa, trước các thẻ khai cuộc. Chọn phong cách và bên muốn học ở đó trước khi mở khóa; màn hình học từng biến dành trọn diện tích cho bàn cờ và bài giảng. Bản chạy ở `D:\Chess\release-school4\StockfishReview\StockfishReview.exe`.
+
+Bản 2026.12.14.5 bỏ khung HLV Bruno và nút hỏi HLV khỏi màn hình phân tích, đồng thời cho danh sách nước và đánh giá dùng hết chiều rộng vùng bên phải. Ẩn nút bật/tắt Full công suất và bật chế độ phân tích đầy đủ mặc định. Bản chạy ở `D:\Chess\release-school5\StockfishReview\StockfishReview.exe`.

@@ -392,7 +392,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.14.4 · Luyện và kiểm tra khai cuộc")
+        self.root.title("Stockfish Review · 2026.12.14.5 · Giao diện phân tích gọn hơn")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -514,7 +514,7 @@ class ChessReviewApp:
         self.live_branch_active = False
         self.live_flipped = False
         self.live_turn_uncertain = False
-        self.full = False
+        self.full = True
         self.flipped = False
         self.selected_square: int | None = None
         self.marked_squares: set[int] = set()
@@ -784,7 +784,7 @@ class ChessReviewApp:
                                         state="disabled", style="Accent.TButton")
         self.review_button.pack(side="left", padx=(8, 0))
 
-        self.opening_frame = ttk.LabelFrame(self.analysis_panel, text="Bruno · Hướng dẫn khai cuộc", padding=8)
+        self.opening_frame = ttk.LabelFrame(self.analysis_panel, text="Hướng dẫn khai cuộc", padding=8)
         self.opening_text = tk.Text(self.opening_frame, height=9, wrap="word",
                                     font=("Segoe UI", 10), state="disabled",
                                     bg="#302e2b", fg="#f3f1ed", borderwidth=0,
@@ -797,11 +797,9 @@ class ChessReviewApp:
 
         self.detail_area = ttk.Frame(self.analysis_panel)
         self.detail_area.pack(fill="both", expand=True)
-        self.review_sidebar = ttk.Frame(self.detail_area, width=350)
-        self.review_sidebar.pack(side="right", fill="y", padx=(12, 0))
-        self.review_sidebar.pack_propagate(False)
+        self.review_sidebar = ttk.Frame(self.detail_area)
+        self.review_sidebar.pack(fill="both", expand=True)
         self.coach_idle = ttk.LabelFrame(self.detail_area, text="Bruno · HLV cờ", padding=18)
-        self.coach_idle.pack(side="left", fill="x", expand=True, anchor="n")
         idle_header = ttk.Frame(self.coach_idle)
         idle_header.pack(fill="x", anchor="n")
         self.coach_idle_image = ttk.Label(idle_header)
@@ -851,11 +849,9 @@ class ChessReviewApp:
         full_row.pack(fill="x", pady=(8, 12), before=self.detail_area)
         self.full_button = ttk.Button(full_row, text="Bật Full công suất", command=self._toggle_full,
                                       state="disabled")
-        self.full_button.grid(row=0, column=0, sticky="w")
         self.stats_button = ttk.Button(full_row, text="Thống kê nâng cao", command=self._open_stats, state="disabled")
-        self.stats_button.grid(row=0, column=1, sticky="w", padx=(7, 0))
+        self.stats_button.grid(row=0, column=0, sticky="w")
         self.coach_button = ttk.Button(full_row, text="Hỏi HLV Bruno", command=self._ask_coach, state="disabled")
-        self.coach_button.grid(row=0, column=2, sticky="w", padx=(7, 0))
         timing_row = ttk.Frame(full_row)
         self.timing_row = timing_row
         timing_row.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
@@ -911,7 +907,6 @@ class ChessReviewApp:
         self.overview_intro = tk.StringVar(value="Đang chuẩn bị bản xem lại…")
         ttk.Label(overview_body, textvariable=self.overview_intro, wraplength=480).pack(anchor="w", pady=(3, 3))
         coach_row = ttk.Frame(overview_body)
-        coach_row.pack(fill="x", pady=(0, 3))
         self.coach_overview_label = ttk.Label(coach_row)
         self.coach_overview_label.pack(side="left", padx=(0, 10))
         ttk.Label(coach_row, text="Bruno · HLV cờ của bạn\nMình sẽ cùng bạn xem các thời điểm quan trọng và giải thích từng nước bằng biến thể cụ thể.",
@@ -1988,7 +1983,7 @@ class ChessReviewApp:
         self.ply = 0
         self.reviewing = True
         self.review_stage = "overview"
-        self.full = False
+        self.full = True
         self.full_frame.pack_forget()
         self.move_list.configure(height=11)
         self.full_button.configure(text="Bật Full công suất", state="normal")
@@ -2035,7 +2030,7 @@ class ChessReviewApp:
         self.flipped = False
         self.reviewing = False
         self.review_stage = "manual"
-        self.full = False
+        self.full = True
         self.selected_square = None
         self.full_frame.pack_forget()
         self.speed_row.pack_forget()
@@ -2130,7 +2125,6 @@ class ChessReviewApp:
         self.coach_button.configure(state="normal")
         self.ply = 0
         self._refresh()
-        self.coach_idle.pack(side="left", fill="both", expand=True)
 
     def _poll_overview(self) -> None:
         try:
@@ -2299,13 +2293,6 @@ class ChessReviewApp:
         self.ply = next_ply
         self._clear_annotations()
         self._refresh()
-        if (self.review_stage == "step" and self.ply and not from_autoplay
-                and self.coach_panel is None):
-            self.root.after_idle(
-                lambda: self._ask_coach()
-                if self.review_stage == "step" and self.ply and self.coach_panel is None
-                else None
-            )
 
     def _toggle_autoplay(self) -> None:
         if not self.reviewing or self.review_stage != "step":
@@ -3574,9 +3561,6 @@ class ChessReviewApp:
             self.coach_panel = None
             if panel.winfo_exists():
                 panel.destroy()
-            if self.review_stage == "step":
-                self.coach_idle.pack(side="left", fill="x", expand=True,
-                                     anchor="n", before=self.review_sidebar)
 
         ttk.Button(more_buttons, text="Đóng giải thích", command=close_panel).pack(side="left", padx=6)
         self.coach_close = close_panel
