@@ -184,6 +184,22 @@ class OpeningSchool(tk.Toplevel):
         self.gallery_count = tk.Label(filters, bg=PALETTE["bg"], fg=PALETTE["muted"],
                                       font=("Segoe UI", 10))
         self.gallery_count.pack(side="right")
+        profile_panel = tk.Frame(self.gallery, bg=PALETTE["panel"], padx=14, pady=10)
+        profile_panel.pack(fill="x", pady=(0, 12))
+        self._label(profile_panel, "CÁCH BẠN MUỐN HỌC", bold=True, color="orange").pack(anchor="w")
+        self.profile = tk.Frame(profile_panel, bg=PALETTE["panel"])
+        self.profile.pack(fill="x", pady=(6, 0))
+        self._label(self.profile, "Phong cách:").pack(side="left")
+        ttk.Combobox(self.profile, textvariable=self.style_var,
+                     values=("Linh hoạt", "Tấn công", "Chắc chắn"),
+                     state="readonly", width=14).pack(side="left", padx=(6, 20))
+        self._label(self.profile, "Học bên:").pack(side="left")
+        ttk.Combobox(self.profile, textvariable=self.side_var,
+                     values=("Cả hai", "Trắng", "Đen"),
+                     state="readonly", width=11).pack(side="left", padx=6)
+        self._button(self.profile, "Tìm lối chơi", self._quiz).pack(side="right")
+        self.style_var.trace_add("write", lambda *_: self._save_profile())
+        self.side_var.trace_add("write", lambda *_: self._side_changed())
         self.cards = tk.Frame(self.gallery, bg=PALETTE["bg"])
         self.cards.pack(fill="both", expand=True)
         pager = tk.Frame(self.gallery, bg=PALETTE["bg"])
@@ -237,20 +253,6 @@ class OpeningSchool(tk.Toplevel):
         self.listbox.bind("<<ListboxSelect>>", self._choose)
         content = tk.Frame(body, bg=PALETTE["panel"], padx=16, pady=12)
         content.pack(side="left", fill="both", expand=True)
-        self._label(content, "CÁCH BẠN MUỐN HỌC", bold=True, color="orange").pack(anchor="w")
-        profile = tk.Frame(content, bg=PALETTE["panel"])
-        profile.pack(fill="x", pady=(6, 12))
-        self._label(profile, "Phong cách:").pack(side="left")
-        ttk.Combobox(profile, textvariable=self.style_var,
-                     values=("Linh hoạt", "Tấn công", "Chắc chắn"),
-                     state="readonly", width=14).pack(side="left", padx=(6, 20))
-        self._label(profile, "Học bên:").pack(side="left")
-        ttk.Combobox(profile, textvariable=self.side_var,
-                     values=("Cả hai", "Trắng", "Đen"),
-                     state="readonly", width=11).pack(side="left", padx=6)
-        self._button(profile, "Tìm lối chơi", self._quiz).pack(side="right")
-        self.style_var.trace_add("write", lambda *_: self._save_profile())
-        self.side_var.trace_add("write", lambda *_: self._side_changed())
         self.board = tk.Canvas(content, width=480, height=480, highlightthickness=0)
         self.board.pack(anchor="center")
         self.board.bind("<Button-1>", self._click_board)

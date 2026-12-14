@@ -59,6 +59,7 @@ class OpeningSchoolTests(unittest.TestCase):
                                    Path(__file__).resolve().parents[1] / "pieces")
             school.withdraw()
             try:
+                self.assertIs(school.profile.master.master, school.gallery)
                 school.line = OpeningLine("C50", "Italian Game", ("e4", "e5", "Nf3"))
                 school.side_var.set("Đen")
                 school._toggle_practice()
