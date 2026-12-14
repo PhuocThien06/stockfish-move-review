@@ -18,8 +18,8 @@ from opening_guide import SOURCE_DIR, _reason, get_opening_guide
 
 
 MOVE_NUMBER = re.compile(r"\d+\.(?:\.\.)?")
-PALETTE = {"bg": "#f7efe3", "panel": "#fffaf2", "ink": "#30251d",
-           "muted": "#796b5d", "orange": "#cc712f", "orange_soft": "#f8dfc5",
+PALETTE = {"bg": "#302e2b", "panel": "#262421", "ink": "#f3f1ed",
+           "muted": "#bab7b1", "orange": "#a66e3d", "orange_soft": "#3d3a36",
            "light": "#f0d9b5", "dark": "#b58863", "green": "#6f9b4d"}
 
 
@@ -28,6 +28,22 @@ class OpeningLine:
     eco: str
     name: str
     sans: tuple[str, ...]
+
+
+def opening_family(line: OpeningLine) -> str:
+    return line.name.split(":", 1)[0].strip()
+
+
+def opening_chapter(line: OpeningLine) -> str:
+    detail = line.name.partition(":")[2].strip()
+    return detail.split(",", 1)[0].strip() or "Dòng chính"
+
+
+def grouped_openings(lines: list[OpeningLine]) -> dict[str, dict[str, list[OpeningLine]]]:
+    groups: dict[str, dict[str, list[OpeningLine]]] = {}
+    for line in lines:
+        groups.setdefault(opening_family(line), {}).setdefault(opening_chapter(line), []).append(line)
+    return groups
 
 
 def load_lines(source_dir: Path = SOURCE_DIR) -> list[OpeningLine]:
@@ -78,16 +94,22 @@ class OpeningSchool(tk.Toplevel):
         super().__init__(parent)
         self.title("Thư viện khai cuộc · Stockfish Review")
         self.configure(bg=PALETTE["bg"])
-        self.geometry("1170x760")
-        self.minsize(900, 620)
+        self.geometry("1320x820")
+        self.minsize(980, 660)
         self.lines = load_lines()
+        self.groups = grouped_openings(self.lines)
         self.filtered: list[OpeningLine] = []
+        self.family: str | None = None
+        self.chapter: str | None = None
+        self.page = 0
+        self.chapter_page = 0
         self.line: OpeningLine | None = None
         self.ply = 0
         self.selected: int | None = None
         self.practice = False
         self.pieces_dir = pieces_dir
         self.images: dict[str, ImageTk.PhotoImage] = {}
+        self.mini_images: dict[str, ImageTk.PhotoImage] = {}
         self.settings_path = data_dir / "opening_school.json"
         self.progress_path = data_dir / "opening_progress.json"
         try:
@@ -117,7 +139,7 @@ class OpeningSchool(tk.Toplevel):
         return tk.Button(parent, text=text, command=command, relief="flat", bd=0,
                          bg=PALETTE["orange"] if accent else PALETTE["orange_soft"],
                          fg="white" if accent else PALETTE["ink"],
-                         activebackground="#a9531e" if accent else "#f3cda8",
+                         activebackground="#bd854d" if accent else "#514b43",
                          font=("Segoe UI", 10, "bold"), padx=14, pady=8)
 
     def _build(self):
@@ -127,18 +149,60 @@ class OpeningSchool(tk.Toplevel):
                  fg=PALETTE["orange"], font=("Segoe UI", 21, "bold")).pack(anchor="w")
         tk.Label(header, text="Tìm một biến, xem từng nước và tự luyện trên bàn cờ.",
                  bg=PALETTE["bg"], fg=PALETTE["muted"], font=("Segoe UI", 10)).pack(anchor="w")
+        self.gallery = tk.Frame(self, bg=PALETTE["bg"], padx=20)
+        self.gallery.pack(fill="both", expand=True)
+        filters = tk.Frame(self.gallery, bg=PALETTE["bg"])
+        filters.pack(fill="x", pady=(0, 12))
+        tk.Entry(filters, textvariable=self.query, font=("Segoe UI", 11),
+                 bg=PALETTE["panel"], fg=PALETTE["ink"], relief="flat",
+                 insertbackground=PALETTE["ink"], width=36).pack(side="left", ipady=8)
+        ttk.Combobox(filters, textvariable=self.eco_var,
+                     values=("Tất cả", "A", "B", "C", "D", "E"),
+                     state="readonly", width=10).pack(side="left", padx=8)
+        self.gallery_count = tk.Label(filters, bg=PALETTE["bg"], fg=PALETTE["muted"],
+                                      font=("Segoe UI", 10))
+        self.gallery_count.pack(side="right")
+        self.cards = tk.Frame(self.gallery, bg=PALETTE["bg"])
+        self.cards.pack(fill="both", expand=True)
+        pager = tk.Frame(self.gallery, bg=PALETTE["bg"])
+        pager.pack(fill="x", pady=10)
+        self._button(pager, "‹ Trang trước", lambda: self._change_page(-1)).pack(side="left")
+        self.page_label = tk.Label(pager, bg=PALETTE["bg"], fg=PALETTE["muted"])
+        self.page_label.pack(side="left", padx=15)
+        self._button(pager, "Trang sau ›", lambda: self._change_page(1)).pack(side="left")
+        self.chapters_view = tk.Frame(self, bg=PALETTE["bg"], padx=20)
+        nav = tk.Frame(self.chapters_view, bg=PALETTE["bg"])
+        nav.pack(fill="x", pady=(0, 8))
+        self._button(nav, "← Các khai cuộc", self._show_gallery).pack(side="left")
+        self.course_title = tk.Label(nav, bg=PALETTE["bg"], fg=PALETTE["ink"],
+                                     font=("Segoe UI", 16, "bold"))
+        self.course_title.pack(side="left", padx=15)
+        chapter_canvas = tk.Canvas(self.chapters_view, bg=PALETTE["bg"], highlightthickness=0)
+        chapter_canvas.pack(side="left", fill="both", expand=True)
+        chapter_scroll = ttk.Scrollbar(self.chapters_view, command=chapter_canvas.yview)
+        chapter_scroll.pack(side="right", fill="y")
+        chapter_canvas.configure(yscrollcommand=chapter_scroll.set)
+        self.chapter_cards = tk.Frame(chapter_canvas, bg=PALETTE["bg"])
+        self.chapter_cards.bind("<Configure>", lambda _event: chapter_canvas.configure(
+            scrollregion=chapter_canvas.bbox("all")))
+        chapter_window = chapter_canvas.create_window(0, 0, window=self.chapter_cards, anchor="nw")
+        chapter_canvas.bind("<Configure>", lambda event: chapter_canvas.itemconfigure(
+            chapter_window, width=event.width))
+        chapter_pager = tk.Frame(self.chapters_view, bg=PALETTE["bg"])
+        chapter_pager.pack(side="bottom", fill="x", pady=8)
+        self._button(chapter_pager, "‹ Bài trước", lambda: self._change_chapter_page(-1)).pack(side="left")
+        self.chapter_page_label = tk.Label(chapter_pager, bg=PALETTE["bg"], fg=PALETTE["muted"])
+        self.chapter_page_label.pack(side="left", padx=15)
+        self._button(chapter_pager, "Bài sau ›", lambda: self._change_chapter_page(1)).pack(side="left")
         body = tk.Frame(self, bg=PALETTE["bg"], padx=16)
-        body.pack(fill="both", expand=True)
+        self.study_view = body
         sidebar = tk.Frame(body, bg=PALETTE["panel"], padx=12, pady=12, width=330)
         sidebar.pack(side="left", fill="y", padx=(0, 12))
         sidebar.pack_propagate(False)
-        self._label(sidebar, "TÌM VÀ LỌC BIẾN", bold=True, color="orange").pack(fill="x")
-        tk.Entry(sidebar, textvariable=self.query, font=("Segoe UI", 11),
-                 bg="white", fg=PALETTE["ink"], relief="solid", bd=1).pack(fill="x", pady=(8, 6))
-        ttk.Combobox(sidebar, textvariable=self.eco_var,
-                     values=("Tất cả", "A", "B", "C", "D", "E"),
-                     state="readonly", width=10).pack(anchor="w", pady=(0, 8))
-        self.listbox = tk.Listbox(sidebar, bg="#fffdf8", fg=PALETTE["ink"],
+        self._button(sidebar, "← Các bài", self._show_chapters).pack(anchor="w", pady=(0, 12))
+        self.study_heading = self._label(sidebar, "CÁC BIẾN TRONG BÀI", bold=True, color="orange")
+        self.study_heading.pack(fill="x", pady=(0, 8))
+        self.listbox = tk.Listbox(sidebar, bg="#302e2b", fg=PALETTE["ink"],
                                   selectbackground=PALETTE["orange"], selectforeground="white",
                                   relief="flat", font=("Segoe UI", 10), activestyle="none")
         self.listbox.pack(side="left", fill="both", expand=True)
@@ -176,8 +240,9 @@ class OpeningSchool(tk.Toplevel):
                               bg=PALETTE["panel"], fg=PALETTE["ink"],
                               font=("Segoe UI", 10), state="disabled")
         self.lesson.pack(fill="both", expand=True)
-        tk.Label(self, textvariable=self.status, bg=PALETTE["bg"], fg=PALETTE["muted"],
-                 anchor="w", padx=20, pady=8, font=("Segoe UI", 9)).pack(fill="x")
+        self.status_label = tk.Label(self, textvariable=self.status, bg=PALETTE["bg"], fg=PALETTE["muted"],
+                                     anchor="w", padx=20, pady=8, font=("Segoe UI", 9))
+        self.status_label.pack(fill="x")
         self._render()
 
     def _save_profile(self):
@@ -223,14 +288,134 @@ class OpeningSchool(tk.Toplevel):
     def _filter(self):
         query = self.query.get().casefold().strip()
         eco = self.eco_var.get()
-        self.filtered = [line for line in self.lines
-                         if (eco == "Tất cả" or line.eco.startswith(eco))
-                         and (not query or query in f"{line.eco} {line.name}".casefold())]
+        self.filtered_families = [family for family, chapters in self.groups.items()
+                                  if any((eco == "Tất cả" or line.eco.startswith(eco))
+                                         and (not query or query in f"{line.eco} {line.name}".casefold())
+                                         for lines in chapters.values() for line in lines)]
+        self.filtered_families.sort(key=lambda family: (-sum(map(len, self.groups[family].values())), family))
+        self.page = 0
+        self._render_gallery()
+
+    def _mini_board(self, parent, line: OpeningLine, size: int):
+        canvas = tk.Canvas(parent, width=size, height=size, highlightthickness=0,
+                           bg=PALETTE["panel"])
+        board = position_at(line, min(6, len(line.sans)))
+        step = size // 8
+        for row in range(8):
+            for col in range(8):
+                x, y = col * step, row * step
+                canvas.create_rectangle(x, y, x + step, y + step,
+                                        fill="#e3d6bd" if (row + col) % 2 == 0 else "#829a6b",
+                                        outline="")
+                piece = board.piece_at(chess.square(col, 7 - row))
+                if piece:
+                    key = ("w" if piece.color else "b") + piece.symbol().upper() + str(step)
+                    if key not in self.mini_images:
+                        with Image.open(self.pieces_dir / f"{key[:2]}.png") as sprite:
+                            self.mini_images[key] = ImageTk.PhotoImage(sprite.resize((step, step)))
+                    canvas.create_image(x, y, image=self.mini_images[key], anchor="nw")
+        return canvas
+
+    def _render_gallery(self):
+        for child in self.cards.winfo_children():
+            child.destroy()
+        families = self.filtered_families
+        pages = max(1, (len(families) + 7) // 8)
+        self.page = max(0, min(self.page, pages - 1))
+        self.gallery_count.configure(text=f"{len(families)} khóa · {len(self.lines):,} biến")
+        self.page_label.configure(text=f"Trang {self.page + 1}/{pages}")
+        accents = ("#81632f", "#975342", "#286d68", "#3e5f91", "#745886", "#6d7338")
+        for index, family in enumerate(families[self.page*8:(self.page+1)*8]):
+            lines = [line for group in self.groups[family].values() for line in group]
+            line = min(lines, key=lambda item: (abs(len(item.sans)-6), len(item.name)))
+            card = tk.Frame(self.cards, bg=accents[(self.page*8+index) % len(accents)],
+                            padx=10, pady=9, width=270, height=262)
+            card.grid(row=index // 4, column=index % 4, padx=8, pady=8, sticky="nsew")
+            card.grid_propagate(False)
+            preview = self._mini_board(card, line, 160)
+            preview.pack(anchor="center")
+            name = tk.Label(card, text=family, bg="#252320", fg="#f4f1ea",
+                            font=("Segoe UI", 11, "bold"), wraplength=240,
+                            padx=8, pady=8, height=2)
+            name.pack(fill="x", pady=(8, 0))
+            meta = tk.Label(card, text=f"{len(self.groups[family])} bài · {len(lines)} biến",
+                            bg=card.cget("bg"), fg="#f4f1ea", font=("Segoe UI", 9))
+            meta.pack(anchor="w", pady=(6, 0))
+            for widget in (card, preview, name, meta):
+                widget.bind("<Button-1>", lambda _event, value=family: self._open_family(value))
+            self.cards.grid_columnconfigure(index % 4, weight=1)
+
+    def _change_page(self, amount):
+        self.page += amount
+        self._render_gallery()
+
+    def _show_gallery(self):
+        self.chapters_view.pack_forget()
+        self.study_view.pack_forget()
+        self.gallery.pack(fill="both", expand=True, before=self.status_label)
+
+    def _open_family(self, family: str):
+        self.family = family
+        self.chapter_page = 0
+        self._show_chapters()
+
+    def _show_chapters(self):
+        if self.family is None:
+            self._show_gallery()
+            return
+        self.gallery.pack_forget()
+        self.study_view.pack_forget()
+        self.chapters_view.pack(fill="both", expand=True, before=self.status_label)
+        count = sum(map(len, self.groups[self.family].values()))
+        self.course_title.configure(text=f"{self.family} · {len(self.groups[self.family])} bài · {count} biến")
+        self._render_chapters()
+
+    def _render_chapters(self):
+        for child in self.chapter_cards.winfo_children():
+            child.destroy()
+        chapters = list(self.groups[self.family])
+        pages = max(1, (len(chapters) + 11) // 12)
+        self.chapter_page = max(0, min(self.chapter_page, pages-1))
+        self.chapter_page_label.configure(text=f"Trang {self.chapter_page + 1}/{pages}")
+        for index, chapter in enumerate(chapters[self.chapter_page*12:(self.chapter_page+1)*12],
+                                        start=self.chapter_page*12+1):
+            lines = self.groups[self.family][chapter]
+            keys = [f"{line.eco}|{line.name}|{' '.join(line.sans)}" for line in lines]
+            learned = sum(key in self.progress for key in keys)
+            today = datetime.now(timezone.utc).date().isoformat()
+            due = sum(self.progress.get(key, {}).get("due", "9999") <= today for key in keys)
+            row = tk.Frame(self.chapter_cards, bg=PALETTE["panel"], padx=12, pady=8)
+            row.pack(fill="x", pady=(0, 8))
+            badge = tk.Label(row, text=str(index), bg="#48613a" if learned else "#45413c",
+                             fg=PALETTE["ink"], font=("Segoe UI", 12, "bold"), width=3, height=2)
+            badge.pack(side="left", padx=(0, 14))
+            title = tk.Frame(row, bg=PALETTE["panel"])
+            title.pack(side="left", fill="x", expand=True)
+            self._label(title, chapter, size=12, bold=True).pack(anchor="w")
+            self._label(title, f"{len(lines)} biến · đã học {learned}"
+                        + (f" · {due} đến hạn ôn" if due else ""), color="muted").pack(anchor="w")
+            preview = self._mini_board(row, lines[0], 80)
+            preview.pack(side="right")
+            for widget in (row, badge, title, preview, *title.winfo_children()):
+                widget.bind("<Button-1>", lambda _event, value=chapter: self._open_chapter(value))
+
+    def _change_chapter_page(self, amount):
+        self.chapter_page += amount
+        self._render_chapters()
+
+    def _open_chapter(self, chapter: str):
+        self.chapter = chapter
+        self.filtered = self.groups[self.family][chapter]
         self.listbox.delete(0, "end")
         for line in self.filtered:
-            self.listbox.insert("end", f"{line.eco}  {line.name}")
-        self.status.set(f"{len(self.filtered):,} / {len(self.lines):,} biến · "
-                        f"đã luyện {len(self.progress):,} · dữ liệu Lichess CC0")
+            detail = line.name.partition(":")[2].strip() or "Dòng chính"
+            self.listbox.insert("end", f"{line.eco}  {detail} · {len(line.sans)} nước")
+        self.study_heading.configure(text=f"{chapter} · {len(self.filtered)} biến")
+        self.chapters_view.pack_forget()
+        self.study_view.pack(fill="both", expand=True, before=self.status_label)
+        if self.filtered:
+            self.listbox.selection_set(0)
+            self._choose()
 
     def _record_practice(self, line: OpeningLine):
         key = f"{line.eco}|{line.name}|{' '.join(line.sans)}"
