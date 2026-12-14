@@ -86,6 +86,35 @@ def _organize_lessons(family: str, chapters: dict[str, list[OpeningLine]]) -> di
             for title, variations in ordered}
 
 
+def featured_chapters(chapters: dict[str, list[OpeningLine]], limit: int = 5) -> list[str]:
+    """Keep the introductory lesson and the broadest themes in the short view."""
+    names = list(chapters)
+    if len(names) <= limit:
+        return names
+    candidates = sorted(names[1:], key=lambda name: (-len(chapters[name]), names.index(name)))
+    chosen = set([names[0], *candidates[:limit-1]])
+    return [name for name in names if name in chosen]
+
+
+def featured_variations(lines: list[OpeningLine], limit: int = 5) -> list[OpeningLine]:
+    """Show one representative of each named subtopic before other lines."""
+    chosen: list[OpeningLine] = []
+    seen: set[str] = set()
+    for line in lines:
+        topic = opening_chapter(line)
+        if topic not in seen:
+            chosen.append(line)
+            seen.add(topic)
+        if len(chosen) == limit:
+            return chosen
+    for line in lines:
+        if line not in chosen:
+            chosen.append(line)
+        if len(chosen) == limit:
+            break
+    return chosen
+
+
 def grouped_openings(lines: list[OpeningLine]) -> dict[str, dict[str, list[OpeningLine]]]:
     groups: dict[str, dict[str, list[OpeningLine]]] = {}
     for line in lines:
@@ -171,6 +200,8 @@ class OpeningSchool(tk.Toplevel):
         self.chapter: str | None = None
         self.page = 0
         self.chapter_page = 0
+        self.show_all_chapters = False
+        self.show_all_variations = False
         self.line: OpeningLine | None = None
         self.ply = 0
         self.selected: int | None = None
@@ -271,7 +302,10 @@ class OpeningSchool(tk.Toplevel):
                                      font=("Segoe UI", 16, "bold"))
         self.course_title.pack(side="left", padx=15)
         self._button(nav, "Ôn lại khóa", self._reset_course_progress).pack(side="right")
+        self.all_chapters_button = self._button(nav, "Xem toàn bộ bài", self._toggle_all_chapters)
+        self.all_chapters_button.pack(side="right", padx=(0, 8))
         chapter_canvas = tk.Canvas(self.chapters_view, bg=PALETTE["bg"], highlightthickness=0)
+        self.chapter_canvas = chapter_canvas
         chapter_canvas.pack(side="left", fill="both", expand=True)
         chapter_scroll = ttk.Scrollbar(self.chapters_view, command=chapter_canvas.yview)
         chapter_scroll.pack(side="right", fill="y")
@@ -282,12 +316,12 @@ class OpeningSchool(tk.Toplevel):
         chapter_window = chapter_canvas.create_window(0, 0, window=self.chapter_cards, anchor="nw")
         chapter_canvas.bind("<Configure>", lambda event: chapter_canvas.itemconfigure(
             chapter_window, width=event.width))
-        chapter_pager = tk.Frame(self.chapters_view, bg=PALETTE["bg"])
-        chapter_pager.pack(side="bottom", fill="x", pady=8)
-        self._button(chapter_pager, "‹ Bài trước", lambda: self._change_chapter_page(-1)).pack(side="left")
-        self.chapter_page_label = tk.Label(chapter_pager, bg=PALETTE["bg"], fg=PALETTE["muted"])
+        self.chapter_pager = tk.Frame(self.chapters_view, bg=PALETTE["bg"])
+        self.chapter_pager.pack(side="bottom", fill="x", pady=8)
+        self._button(self.chapter_pager, "‹ Bài trước", lambda: self._change_chapter_page(-1)).pack(side="left")
+        self.chapter_page_label = tk.Label(self.chapter_pager, bg=PALETTE["bg"], fg=PALETTE["muted"])
         self.chapter_page_label.pack(side="left", padx=15)
-        self._button(chapter_pager, "Bài sau ›", lambda: self._change_chapter_page(1)).pack(side="left")
+        self._button(self.chapter_pager, "Bài sau ›", lambda: self._change_chapter_page(1)).pack(side="left")
         body = tk.Frame(self, bg=PALETTE["bg"], padx=16)
         self.study_view = body
         sidebar = tk.Frame(body, bg=PALETTE["panel"], padx=12, pady=12, width=330)
@@ -297,6 +331,8 @@ class OpeningSchool(tk.Toplevel):
         self._button(sidebar, "Ôn lại bài", self._reset_chapter_progress).pack(anchor="w", pady=(0, 12))
         self.study_heading = self._label(sidebar, "CÁC BIẾN TRONG BÀI", bold=True, color="orange")
         self.study_heading.pack(fill="x", pady=(0, 8))
+        self.all_variations_button = self._button(sidebar, "Xem toàn bộ biến", self._toggle_all_variations)
+        self.all_variations_button.pack(fill="x", pady=(0, 8))
         self.listbox = tk.Listbox(sidebar, bg="#302e2b", fg=PALETTE["ink"],
                                   selectbackground=PALETTE["orange"], selectforeground="white",
                                   relief="flat", font=("Segoe UI", 10), activestyle="none")
@@ -512,6 +548,7 @@ class OpeningSchool(tk.Toplevel):
     def _open_family(self, family: str):
         self.family = family
         self.chapter_page = 0
+        self.show_all_chapters = False
         self._show_chapters()
 
     def _show_chapters(self):
@@ -527,15 +564,35 @@ class OpeningSchool(tk.Toplevel):
         self.chapters_view.pack(fill="both", expand=True, before=self.status_label)
         count = sum(map(len, self.groups[self.family].values()))
         self.course_title.configure(text=f"{self.family} · {len(self.groups[self.family])} bài · {count} biến")
+        if len(self.groups[self.family]) > 5:
+            self.all_chapters_button.pack(side="right", padx=(0, 8))
+        else:
+            self.all_chapters_button.pack_forget()
+        self.all_chapters_button.configure(
+            text="Thu gọn còn 5 hướng" if self.show_all_chapters else
+            f"Xem toàn bộ {len(self.groups[self.family])} bài")
         self._render_chapters()
+
+    def _toggle_all_chapters(self):
+        self.show_all_chapters = not self.show_all_chapters
+        self.chapter_page = 0
+        self._show_chapters()
 
     def _render_chapters(self):
         for child in self.chapter_cards.winfo_children():
             child.destroy()
-        chapters = list(self.groups[self.family])
+        self.chapter_canvas.yview_moveto(0)
+        chapters = (list(self.groups[self.family]) if self.show_all_chapters else
+                    featured_chapters(self.groups[self.family]))
         pages = max(1, (len(chapters) + 11) // 12)
         self.chapter_page = max(0, min(self.chapter_page, pages-1))
-        self.chapter_page_label.configure(text=f"Trang {self.chapter_page + 1}/{pages}")
+        if pages > 1:
+            self.chapter_pager.pack(side="bottom", fill="x", pady=8)
+        else:
+            self.chapter_pager.pack_forget()
+        self.chapter_page_label.configure(text=(f"Trang {self.chapter_page + 1}/{pages}"
+                                                if self.show_all_chapters else
+                                                f"{len(chapters)} hướng tiêu biểu · {len(self.groups[self.family])} bài tất cả"))
         for index, chapter in enumerate(chapters[self.chapter_page*12:(self.chapter_page+1)*12],
                                         start=self.chapter_page*12+1):
             lines = self.groups[self.family][chapter]
@@ -564,14 +621,30 @@ class OpeningSchool(tk.Toplevel):
 
     def _open_chapter(self, chapter: str):
         self.chapter = chapter
-        self.filtered = self.groups[self.family][chapter]
+        self.show_all_variations = False
+        self._render_variations()
+        self.chapters_view.pack_forget()
+        self.study_view.pack(fill="both", expand=True, before=self.status_label)
+
+    def _toggle_all_variations(self):
+        self.show_all_variations = not self.show_all_variations
+        self._render_variations()
+
+    def _render_variations(self):
+        lines = self.groups[self.family][self.chapter]
+        self.filtered = lines if self.show_all_variations else featured_variations(lines)
         self.listbox.delete(0, "end")
         for line in self.filtered:
             detail = line.name.partition(":")[2].strip() or "Mốc nhận diện khai cuộc"
             self.listbox.insert("end", f"{line.eco}  {detail} · {len(line.sans)} lượt đi")
-        self.study_heading.configure(text=f"{chapter} · {len(self.filtered)} biến")
-        self.chapters_view.pack_forget()
-        self.study_view.pack(fill="both", expand=True, before=self.status_label)
+        self.study_heading.configure(text=f"{self.chapter} · {len(self.filtered)}/{len(lines)} biến")
+        if len(lines) > 5:
+            self.all_variations_button.pack(fill="x", pady=(0, 8), before=self.listbox)
+        else:
+            self.all_variations_button.pack_forget()
+        self.all_variations_button.configure(
+            text="Thu gọn biến tiêu biểu" if self.show_all_variations else
+            f"Xem toàn bộ {len(lines)} biến")
         if self.filtered:
             self.listbox.selection_set(0)
             self._choose()

@@ -6,7 +6,8 @@ from pathlib import Path
 
 import chess
 
-from opening_school import (PALETTE, OpeningLine, OpeningSchool, guided_move, grouped_openings,
+from opening_school import (PALETTE, OpeningLine, OpeningSchool, featured_chapters,
+                            featured_variations, guided_move, grouped_openings,
                             lesson_for, load_lines,
                             opening_chapter, opening_family, position_at, progress_key)
 
@@ -40,6 +41,9 @@ class OpeningSchoolTests(unittest.TestCase):
         sicilian = grouped["Sicilian Defense"]
         self.assertEqual(13, len(sicilian))
         self.assertGreaterEqual(len(next(iter(sicilian.values()))[0].sans), 20)
+        self.assertEqual(5, len(featured_chapters(sicilian)))
+        self.assertIn(next(iter(sicilian)), featured_chapters(sicilian))
+        self.assertEqual(5, len(featured_variations(next(iter(sicilian.values())))))
         sample = next(line for line in lines if line.name.startswith("Sicilian Defense:"))
         self.assertEqual("Sicilian Defense", opening_family(sample))
         self.assertTrue(opening_chapter(sample))
@@ -142,6 +146,29 @@ class OpeningSchoolTests(unittest.TestCase):
                 self.assertNotIn(progress_key(italian_line), school.progress)
                 self.assertIn(progress_key(other_line), school.progress)
                 self.assertEqual(school.chapter, next(iter(italian)))
+            finally:
+                school.destroy()
+                root.destroy()
+
+    @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
+    def test_short_course_view_can_expand_all_lessons_and_variations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            school = OpeningSchool(root, Path(folder),
+                                   Path(__file__).resolve().parents[1] / "pieces")
+            school.withdraw()
+            try:
+                school._open_family("Sicilian Defense")
+                self.assertFalse(school.show_all_chapters)
+                self.assertEqual(5, len(featured_chapters(school.groups[school.family])))
+                school._toggle_all_chapters()
+                self.assertTrue(school.show_all_chapters)
+                first = next(iter(school.groups[school.family]))
+                school._open_chapter(first)
+                self.assertEqual(5, len(school.filtered))
+                school._toggle_all_variations()
+                self.assertEqual(len(school.groups[school.family][first]), len(school.filtered))
             finally:
                 school.destroy()
                 root.destroy()
