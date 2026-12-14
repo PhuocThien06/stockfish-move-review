@@ -44,6 +44,7 @@ from material import DISPLAY_ORDER, material_snapshot
 from board_locator import locate_board
 from window_layout import monitor_work_area, fit_window_bounds
 from opening_guide import fetch_master_opening, get_opening_guide, opening_explanation
+from opening_school import show_opening_school
 
 
 PIECES = {
@@ -391,7 +392,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.11.3 · Theo dõi ảnh liên tục")
+        self.root.title("Stockfish Review · 2026.12.14 · Thư viện khai cuộc")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -648,36 +649,36 @@ class ChessReviewApp:
         self._draw_bar(*self.score_cache.get(self.ply, (None, 0.5)))
 
     def _set_style(self) -> None:
-        self.root.configure(bg="#1b1e1a")
+        self.root.configure(bg="#f7efe3")
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure("TFrame", background="#292b25")
-        style.configure("Main.TFrame", background="#1b1e1a")
-        style.configure("TLabel", background="#292b25", foreground="#eeeadd",
+        style.configure("TFrame", background="#fffaf2")
+        style.configure("Main.TFrame", background="#f7efe3")
+        style.configure("TLabel", background="#fffaf2", foreground="#30251d",
                         font=("Segoe UI", 10))
-        style.configure("Muted.TLabel", background="#292b25", foreground="#aaa99b")
-        style.configure("TButton", background="#41453b", foreground="#f3f1e9",
+        style.configure("Muted.TLabel", background="#fffaf2", foreground="#75695e")
+        style.configure("TButton", background="#f4dfc7", foreground="#3a281c",
                         borderwidth=0, relief="flat", padding=(13, 9),
                         font=("Segoe UI", 10, "bold"))
-        style.map("TButton", background=[("active", "#535a48"), ("disabled", "#353831")],
-                  foreground=[("disabled", "#84887e")])
-        style.configure("Nav.TButton", background="#343a32", foreground="#e7ecd9",
+        style.map("TButton", background=[("active", "#efc99f"), ("disabled", "#ebe4d9")],
+                  foreground=[("disabled", "#a49a8f")])
+        style.configure("Nav.TButton", background="#ecd5b9", foreground="#3a281c",
                         borderwidth=0, padding=(12, 10), font=("Segoe UI Symbol", 11, "bold"))
-        style.map("Nav.TButton", background=[("active", "#52694a")])
-        style.configure("Accent.TButton", background="#81b64c", foreground="#17220e",
+        style.map("Nav.TButton", background=[("active", "#e8bb8b")])
+        style.configure("Accent.TButton", background="#cc712f", foreground="white",
                         borderwidth=0, padding=(15, 10), font=("Segoe UI", 10, "bold"))
-        style.map("Accent.TButton", background=[("active", "#9bd063"),
-                                                 ("disabled", "#45543b")])
-        style.configure("TEntry", fieldbackground="#353930", foreground="#f5f1e6",
-                        insertcolor="#f5f1e6", bordercolor="#5a6550", padding=6)
-        style.configure("TCombobox", fieldbackground="#353930", foreground="#f5f1e6",
-                        background="#353930", bordercolor="#5a6550", padding=5)
-        style.configure("TLabelframe", background="#292b25", bordercolor="#4d5845",
+        style.map("Accent.TButton", background=[("active", "#ad5620"),
+                                                 ("disabled", "#d9c7b3")])
+        style.configure("TEntry", fieldbackground="#fffdf8", foreground="#30251d",
+                        insertcolor="#30251d", bordercolor="#d6c7b5", padding=6)
+        style.configure("TCombobox", fieldbackground="#fffdf8", foreground="#30251d",
+                        background="#fffdf8", bordercolor="#d6c7b5", padding=5)
+        style.configure("TLabelframe", background="#fffaf2", bordercolor="#decdb8",
                         borderwidth=1, relief="solid")
-        style.configure("TLabelframe.Label", background="#292b25", foreground="#b1d87d",
+        style.configure("TLabelframe.Label", background="#fffaf2", foreground="#9b4f22",
                         font=("Segoe UI", 11, "bold"))
-        style.configure("TSeparator", background="#4c5b42")
-        style.configure("Heart.TButton", background="#41453b", foreground="#ef8996",
+        style.configure("TSeparator", background="#decdb8")
+        style.configure("Heart.TButton", background="#f4dfc7", foreground="#bc5260",
                         borderwidth=0, font=("Segoe UI", 16, "bold"), padding=(10, 4))
 
     def _build_ui(self) -> None:
@@ -686,7 +687,7 @@ class ChessReviewApp:
         if self.header_icon is not None:
             ttk.Label(heading, image=self.header_icon).pack(side="left", padx=(0, 10))
         ttk.Label(heading, text="STOCKFISH REVIEW", font=("Segoe UI", 19, "bold"),
-                  foreground="#a8d77a").pack(side="left")
+                  foreground="#b15f28").pack(side="left")
         ttk.Label(heading, text="PHÂN TÍCH CỜ VUA TRÊN MÁY",
                   style="Muted.TLabel", font=("Segoe UI", 9, "bold")).pack(side="right")
         top = ttk.Frame(self.root, padding=(18, 8, 18, 8))
@@ -702,6 +703,9 @@ class ChessReviewApp:
         ttk.Button(top, text="Mở PGN", command=self._open_pgn).pack(side="left", padx=(8, 0))
         ttk.Button(top, text="Dán PGN", command=self._paste_pgn).pack(side="left", padx=(8, 0))
         ttk.Button(top, text="Ván đã lưu", command=self._open_saved_games).pack(side="left", padx=(8, 0))
+        ttk.Button(top, text="Thư viện khai cuộc", command=lambda: show_opening_school(
+            self.root, GAMES_DIR.parent, Path(__file__).resolve().parent / "pieces"),
+            style="Accent.TButton").pack(side="left", padx=(8, 0))
 
         live_row = ttk.Frame(self.root, padding=(18, 8, 18, 9))
         live_row.pack(fill="x")
@@ -724,18 +728,18 @@ class ChessReviewApp:
         left.pack(side="left", fill="y")
         info_width = BOARD_SIZE + 50
         self.top_material = tk.Canvas(left, width=info_width, height=38,
-                                      bg="#30372c", highlightthickness=0)
+                                      bg="#e7d9c6", highlightthickness=0)
         self.top_material.pack(anchor="w")
         board_row = ttk.Frame(left)
         board_row.pack(anchor="w")
         self.bar = tk.Canvas(board_row, width=40, height=BOARD_SIZE, highlightthickness=0,
-                             bg="#30372c")
+                             bg="#e7d9c6")
         self.bar.pack(side="left", anchor="n", padx=(0, 8))
         self.board_canvas = tk.Canvas(board_row, width=BOARD_SIZE, height=BOARD_SIZE,
                                       highlightthickness=0)
         self.board_canvas.pack(side="left", anchor="n")
         self.bottom_material = tk.Canvas(left, width=info_width, height=38,
-                                         bg="#30372c", highlightthickness=0)
+                                         bg="#e7d9c6", highlightthickness=0)
         self.bottom_material.pack(anchor="w")
         self.board_canvas.bind("<ButtonPress-1>", self._left_press)
         self.board_canvas.bind("<B1-Motion>", self._left_motion)
@@ -749,7 +753,7 @@ class ChessReviewApp:
         game_row = ttk.Frame(right, padding=(0, 0, 0, 8))
         game_row.pack(fill="x")
         ttk.Label(game_row, textvariable=self.game_var, font=("Segoe UI", 13, "bold"),
-                  foreground="#e4d3a2", wraplength=600).pack(side="left", fill="x", expand=True)
+                  foreground="#714a2b", wraplength=600).pack(side="left", fill="x", expand=True)
         self.favorite_button = ttk.Button(game_row, text="♡", width=3, style="Heart.TButton",
                                           command=self._toggle_favorite, state="disabled")
         self.favorite_button.pack(side="right")
@@ -783,7 +787,7 @@ class ChessReviewApp:
         self.opening_frame = ttk.LabelFrame(self.analysis_panel, text="Bruno · Hướng dẫn khai cuộc", padding=8)
         self.opening_text = tk.Text(self.opening_frame, height=9, wrap="word",
                                     font=("Segoe UI", 10), state="disabled",
-                                    bg="#333a30", fg="#f1f0e9", borderwidth=0,
+                                    bg="#fffdf8", fg="#30251d", borderwidth=0,
                                     highlightthickness=0)
         opening_scrollbar = ttk.Scrollbar(self.opening_frame, orient="vertical",
                                            command=self.opening_text.yview)
@@ -811,7 +815,7 @@ class ChessReviewApp:
             wraplength=max(150, event.width - 8)))
 
         self.move_list = tk.Listbox(self.review_sidebar, height=11, font=("Consolas", 10), exportselection=False,
-                                    bg="#30332d", fg="#f0eee7", selectbackground="#6e9850",
+                                    bg="#fffdf8", fg="#30251d", selectbackground="#cc712f",
                                     selectforeground="#ffffff", borderwidth=0, highlightthickness=0,
                                     activestyle="none", selectborderwidth=0)
         self.move_list.pack(fill="both", expand=True)
@@ -840,7 +844,7 @@ class ChessReviewApp:
         ttk.Label(self.grade_section, textvariable=self.bar_orientation_var,
                   style="Muted.TLabel", wraplength=245).pack(anchor="w", pady=(9, 0))
         ttk.Label(self.grade_section, textvariable=self.eval_var,
-                  font=("Segoe UI", 15, "bold"), foreground="#e4d3a2").pack(anchor="w", pady=(3, 0))
+                  font=("Segoe UI", 15, "bold"), foreground="#9b4f22").pack(anchor="w", pady=(3, 0))
 
         full_row = ttk.Frame(self.analysis_panel)
         self.full_row = full_row
@@ -874,7 +878,7 @@ class ChessReviewApp:
         ttk.Label(self.full_frame, textvariable=self.depth_hint_var,
                   style="Muted.TLabel").pack(anchor="w", pady=(0, 4))
         self.full_text = tk.Text(self.full_frame, height=5, wrap="word", font=("Segoe UI", 10),
-                                 state="disabled", bg="#333a30", fg="#f1f0e9",
+                                 state="disabled", bg="#fffdf8", fg="#30251d",
                                  borderwidth=0, highlightthickness=0)
         self.full_text.pack(fill="both", expand=True)
         self.status_label = ttk.Label(self.analysis_panel, textvariable=self.status_var,
@@ -888,7 +892,7 @@ class ChessReviewApp:
         overview_viewport = ttk.Frame(self.overview_panel)
         overview_viewport.pack(fill="both", expand=True)
         self.overview_canvas = tk.Canvas(overview_viewport, highlightthickness=0,
-                                         bg="#292b25", width=1, height=1)
+                                         bg="#fffaf2", width=1, height=1)
         overview_scroll = ttk.Scrollbar(overview_viewport, orient="vertical",
                                         command=self.overview_canvas.yview)
         overview_scroll.pack(side="right", fill="y")
@@ -902,7 +906,7 @@ class ChessReviewApp:
             overview_window, width=event.width))
         self.root.bind("<MouseWheel>", self._scroll_overview, add="+")
         ttk.Label(overview_body, text="TỔNG QUAN · SIÊU SÂU 120 GIÂY", font=("Segoe UI", 16, "bold"),
-                  foreground="#a8d77a").pack(anchor="w")
+                  foreground="#b15f28").pack(anchor="w")
         self._build_accuracy_row(overview_body)
         self.overview_intro = tk.StringVar(value="Đang chuẩn bị bản xem lại…")
         ttk.Label(overview_body, textvariable=self.overview_intro, wraplength=480).pack(anchor="w", pady=(3, 3))
@@ -922,7 +926,7 @@ class ChessReviewApp:
         self.overview_count_vars: dict[tuple[str, str], tk.StringVar] = {}
         for col, heading in enumerate(("Nhãn", "Trắng", "Đen")):
             ttk.Label(self.overview_grid, text=heading, font=("Segoe UI", 9, "bold"),
-                      foreground="#a8d77a").grid(row=0, column=col, sticky="w", padx=(0, 14))
+                      foreground="#b15f28").grid(row=0, column=col, sticky="w", padx=(0, 14))
         for row, (code, (name, color)) in enumerate(LABELS.items(), 1):
             grade_cell = ttk.Frame(self.overview_grid)
             grade_cell.grid(row=row, column=0, sticky="w")
@@ -933,7 +937,7 @@ class ChessReviewApp:
                 self.overview_count_vars[(side, code)] = variable
                 ttk.Label(self.overview_grid, textvariable=variable).grid(row=row, column=col, sticky="w")
         ttk.Label(overview_body, text="DIỄN BIẾN LỢI THẾ", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(4, 2))
-        self.overview_chart = tk.Canvas(overview_body, height=90, bg="#333a30", highlightthickness=0)
+        self.overview_chart = tk.Canvas(overview_body, height=90, bg="#fff1df", highlightthickness=0)
         self.overview_chart.pack(fill="x")
 
     def _scroll_overview(self, event: tk.Event) -> None:
@@ -950,9 +954,9 @@ class ChessReviewApp:
         ttk.Label(row, text="ĐỘ CHÍNH XÁC", style="Muted.TLabel",
                   font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 18))
         ttk.Label(row, textvariable=self.accuracy_white_var,
-                  font=("Segoe UI", 11, "bold"), foreground="#f3f0df").pack(side="left")
+                  font=("Segoe UI", 11, "bold"), foreground="#30251d").pack(side="left")
         ttk.Label(row, textvariable=self.accuracy_black_var,
-                  font=("Segoe UI", 11, "bold"), foreground="#b6d78a").pack(side="left", padx=(22, 0))
+                  font=("Segoe UI", 11, "bold"), foreground="#608632").pack(side="left", padx=(22, 0))
 
     def _reset_accuracy(self) -> None:
         self.accuracy_epoch += 1
@@ -1768,12 +1772,12 @@ class ChessReviewApp:
                  + [path for path in all_paths if path.name not in favorites][:100])
         popup = tk.Toplevel(self.root)
         popup.title("Các ván đã lưu trên ổ D")
-        popup.configure(bg="#211f1c")
+        popup.configure(bg="#f7efe3")
         popup.geometry("640x490")
         ttk.Label(popup, text=f"{len(paths)} ván gần nhất trong D:\\Chess\\data\\games",
                   padding=10).pack(anchor="w")
-        listing = tk.Listbox(popup, bg="#302d29", fg="#f2eee8",
-                             selectbackground="#729e42", font=("Segoe UI", 10))
+        listing = tk.Listbox(popup, bg="#fffdf8", fg="#30251d",
+                             selectbackground="#cc712f", font=("Segoe UI", 10))
         listing.pack(fill="both", expand=True, padx=10, pady=5)
         for path in paths:
             try:
@@ -1861,13 +1865,13 @@ class ChessReviewApp:
     def _paste_pgn(self) -> None:
         self.user_acted = True
         popup = tk.Toplevel(self.root)
-        popup.configure(bg="#211f1c")
+        popup.configure(bg="#f7efe3")
         popup.title("Dán mã PGN")
         popup.geometry("680x480")
         ttk.Label(popup, text="Dán mã PGN đã sao chép. Ván sẽ lưu tại D:\\Chess\\data\\games.",
                   padding=10).pack(anchor="w")
         editor = tk.Text(popup, wrap="word", font=("Consolas", 10),
-                         bg="#302d29", fg="#f2eee8", insertbackground="#f2eee8")
+                         bg="#fffdf8", fg="#30251d", insertbackground="#30251d")
         editor.pack(fill="both", expand=True, padx=10)
 
         def save_and_open() -> None:
@@ -1910,7 +1914,7 @@ class ChessReviewApp:
 
     def _choose_game_dialog(self) -> None:
         popup = tk.Toplevel(self.root)
-        popup.configure(bg="#211f1c")
+        popup.configure(bg="#f7efe3")
         popup.title("Chọn ván")
         popup.geometry("380x300")
         listing = tk.Listbox(popup)
@@ -2757,7 +2761,7 @@ class ChessReviewApp:
             self.stats_window.lift()
             return
         popup = tk.Toplevel(self.root)
-        popup.configure(bg="#211f1c")
+        popup.configure(bg="#f7efe3")
         popup.title("Thống kê nâng cao")
         popup.geometry("660x650")
         self.stats_window = popup
@@ -2775,7 +2779,7 @@ class ChessReviewApp:
                      values=("0.1", "0.25", "0.5", "1", "5", "15", "30", "60", "120"),
                      width=5, state="readonly").pack(side="left")
         self.stats_report = tk.Text(popup, wrap="word", font=("Consolas", 10), state="disabled",
-                                    bg="#302d29", fg="#f2eee8", borderwidth=0)
+                                    bg="#fffdf8", fg="#30251d", borderwidth=0)
         self.stats_report.pack(fill="both", expand=True, padx=10, pady=5)
         ttk.Label(popup, textvariable=self.stats_status_var, padding=(10, 3)).pack(anchor="w")
         buttons = ttk.Frame(popup, padding=10)
@@ -3343,7 +3347,7 @@ class ChessReviewApp:
         response_row = ttk.Frame(panel)
         response_row.pack(fill="both", expand=True)
         response = tk.Text(response_row, height=6, wrap="word", font=("Segoe UI", 10),
-                           bg="#333a30", fg="#f1f0e9", borderwidth=0,
+                           bg="#fffdf8", fg="#30251d", borderwidth=0,
                            padx=10, pady=8)
         response.pack(side="left", fill="both", expand=True)
         response_scroll = ttk.Scrollbar(response_row, command=response.yview)
