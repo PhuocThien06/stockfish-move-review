@@ -1,9 +1,14 @@
 import unittest
+import sys
+import tempfile
+import tkinter as tk
+from pathlib import Path
 
 import chess
 
-from opening_school import (PALETTE, grouped_openings, lesson_for, load_lines,
-                            opening_chapter, opening_family, position_at)
+from opening_school import (PALETTE, OpeningLine, OpeningSchool, guided_move, grouped_openings,
+                            lesson_for, load_lines,
+                            opening_chapter, opening_family, position_at, progress_key)
 
 
 class OpeningSchoolTests(unittest.TestCase):
@@ -35,6 +40,106 @@ class OpeningSchoolTests(unittest.TestCase):
         self.assertEqual("Sicilian Defense", opening_family(sample))
         self.assertTrue(opening_chapter(sample))
         self.assertEqual("#302e2b", PALETTE["bg"])
+
+    def test_guidance_only_marks_the_learners_side(self):
+        line = OpeningLine("C50", "Italian Game", ("e4", "e5", "Nf3", "Nc6"))
+        self.assertEqual("e2e4", guided_move(line, 0, "Trắng").uci())
+        self.assertIsNone(guided_move(line, 1, "Trắng"))
+        self.assertIsNone(guided_move(line, 0, "Đen"))
+        self.assertEqual("e7e5", guided_move(line, 1, "Đen").uci())
+        self.assertEqual("g1f3", guided_move(line, 2, "Cả hai").uci())
+        self.assertIsNone(guided_move(line, 4, "Cả hai"))
+
+    @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
+    def test_black_training_auto_plays_white_then_shows_arrow(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            school = OpeningSchool(root, Path(folder),
+                                   Path(__file__).resolve().parents[1] / "pieces")
+            school.withdraw()
+            try:
+                school.line = OpeningLine("C50", "Italian Game", ("e4", "e5", "Nf3"))
+                school.side_var.set("Đen")
+                school._toggle_practice()
+                self.assertEqual(0, school.ply)
+                self.assertEqual(0, len(school.board.find_withtag("guide_arrow")))
+                school._advance_opponent()
+                self.assertEqual(1, school.ply)
+                self.assertEqual(1, len(school.board.find_withtag("guide_arrow")))
+                school._click_board(type("Event", (), {"x": 4*60+30, "y": 1*60+30})())
+                school._click_board(type("Event", (), {"x": 4*60+30, "y": 3*60+30})())
+                self.assertEqual(2, school.ply)
+                self.assertEqual(0, len(school.board.find_withtag("guide_arrow")))
+                school._advance_opponent()
+                self.assertEqual(3, school.ply)
+                self.assertEqual(1, len(school.progress))
+            finally:
+                school.destroy()
+                root.destroy()
+
+    @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
+    def test_knowledge_check_hides_answers_and_scores_attempts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            school = OpeningSchool(root, Path(folder),
+                                   Path(__file__).resolve().parents[1] / "pieces")
+            school.withdraw()
+            try:
+                line = OpeningLine("C50", "Italian Game", ("e4", "e5"))
+                school.line = line
+                school.side_var.set("Trắng")
+                school._toggle_test()
+                self.assertEqual(0, len(school.board.find_withtag("guide_arrow")))
+                self.assertNotIn("e4", school.lesson.get("1.0", "end"))
+                self.assertEqual("disabled", school.next_button.cget("state"))
+
+                def click(file, rank):
+                    school._click_board(type("Event", (), {
+                        "x": file * 60 + 30, "y": (7-rank) * 60 + 30})())
+
+                click(4, 1)  # e2
+                click(4, 2)  # e3, wrong
+                self.assertEqual(1, school.test_mistakes)
+                click(4, 1)
+                click(4, 3)  # e4
+                school._advance_opponent()
+                self.assertFalse(school.knowledge_test)
+                self.assertNotIn(progress_key(line), school.progress)  # 50% is below 80%.
+                self.assertEqual("normal", school.next_button.cget("state"))
+                school._toggle_test()
+                click(4, 1)
+                click(4, 3)
+                school._advance_opponent()
+                self.assertEqual(100, school.progress[progress_key(line)]["test_score"])
+            finally:
+                school.destroy()
+                root.destroy()
+
+    @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
+    def test_reset_only_removes_selected_course_progress(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            school = OpeningSchool(root, Path(folder),
+                                   Path(__file__).resolve().parents[1] / "pieces")
+            school.withdraw()
+            try:
+                italian = school.groups["Italian Game"]
+                other = school.groups["Sicilian Defense"]
+                italian_line = next(iter(next(iter(italian.values()))))
+                other_line = next(iter(next(iter(other.values()))))
+                school.progress = {progress_key(italian_line): {"count": 2},
+                                   progress_key(other_line): {"count": 3}}
+                school.family = "Italian Game"
+                school._reset_course_progress()
+                self.assertNotIn(progress_key(italian_line), school.progress)
+                self.assertIn(progress_key(other_line), school.progress)
+                self.assertEqual(school.chapter, next(iter(italian)))
+            finally:
+                school.destroy()
+                root.destroy()
 
 
 if __name__ == "__main__":

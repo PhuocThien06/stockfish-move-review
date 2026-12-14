@@ -54,6 +54,14 @@ class UiResponsivenessTests(unittest.TestCase):
         self.assertIn("Best Move", self.app.move_list.get(1))
         self.assertEqual((1,), self.app.move_list.curselection())
 
+    def test_wheel_scrolls_the_canvas_beneath_the_pointer(self) -> None:
+        event = SimpleNamespace(x_root=100, y_root=100, delta=120)
+        with patch.object(self.root, "winfo_containing", return_value=self.app.overview_canvas), \
+             patch.object(self.app.overview_canvas, "yview", return_value=(.1, .4)), \
+             patch.object(self.app.overview_canvas, "yview_scroll") as scroll:
+            self.assertEqual("break", self.app._scroll_under_pointer(event))
+        scroll.assert_called_once_with(-1, "units")
+
     def test_search_name_is_saved_before_a_failed_network_sync(self) -> None:
         scratch = Path(__file__).resolve().parents[1] / "work"
         scratch.mkdir(exist_ok=True)

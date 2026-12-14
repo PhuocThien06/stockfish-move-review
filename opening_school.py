@@ -46,6 +46,10 @@ def grouped_openings(lines: list[OpeningLine]) -> dict[str, dict[str, list[Openi
     return groups
 
 
+def progress_key(line: OpeningLine) -> str:
+    return f"{line.eco}|{line.name}|{' '.join(line.sans)}"
+
+
 def load_lines(source_dir: Path = SOURCE_DIR) -> list[OpeningLine]:
     lines = []
     for letter in "abcde":
@@ -65,6 +69,18 @@ def position_at(line: OpeningLine, ply: int) -> chess.Board:
     for san in line.sans[:ply]:
         board.push_san(san)
     return board
+
+
+def guided_move(line: OpeningLine, ply: int, side: str) -> chess.Move | None:
+    """Return the textbook move only when it is the learner's turn."""
+    if ply >= len(line.sans):
+        return None
+    board = position_at(line, ply)
+    if side == "Trắng" and board.turn != chess.WHITE:
+        return None
+    if side == "Đen" and board.turn != chess.BLACK:
+        return None
+    return board.parse_san(line.sans[ply])
 
 
 def lesson_for(line: OpeningLine, ply: int) -> str:
@@ -107,6 +123,11 @@ class OpeningSchool(tk.Toplevel):
         self.ply = 0
         self.selected: int | None = None
         self.practice = False
+        self.knowledge_test = False
+        self.practice_side = "Cả hai"
+        self.player_moves_done = 0
+        self.test_mistakes = 0
+        self.reply_job: str | None = None
         self.pieces_dir = pieces_dir
         self.images: dict[str, ImageTk.PhotoImage] = {}
         self.mini_images: dict[str, ImageTk.PhotoImage] = {}
@@ -150,6 +171,7 @@ class OpeningSchool(tk.Toplevel):
         tk.Label(header, text="Tìm một biến, xem từng nước và tự luyện trên bàn cờ.",
                  bg=PALETTE["bg"], fg=PALETTE["muted"], font=("Segoe UI", 10)).pack(anchor="w")
         self.gallery = tk.Frame(self, bg=PALETTE["bg"], padx=20)
+        self.gallery.wheel_page = lambda steps: self._change_page(1 if steps > 0 else -1)
         self.gallery.pack(fill="both", expand=True)
         filters = tk.Frame(self.gallery, bg=PALETTE["bg"])
         filters.pack(fill="x", pady=(0, 12))
@@ -171,12 +193,14 @@ class OpeningSchool(tk.Toplevel):
         self.page_label.pack(side="left", padx=15)
         self._button(pager, "Trang sau ›", lambda: self._change_page(1)).pack(side="left")
         self.chapters_view = tk.Frame(self, bg=PALETTE["bg"], padx=20)
+        self.chapters_view.wheel_page = lambda steps: self._change_chapter_page(1 if steps > 0 else -1)
         nav = tk.Frame(self.chapters_view, bg=PALETTE["bg"])
         nav.pack(fill="x", pady=(0, 8))
         self._button(nav, "← Các khai cuộc", self._show_gallery).pack(side="left")
         self.course_title = tk.Label(nav, bg=PALETTE["bg"], fg=PALETTE["ink"],
                                      font=("Segoe UI", 16, "bold"))
         self.course_title.pack(side="left", padx=15)
+        self._button(nav, "Ôn lại khóa", self._reset_course_progress).pack(side="right")
         chapter_canvas = tk.Canvas(self.chapters_view, bg=PALETTE["bg"], highlightthickness=0)
         chapter_canvas.pack(side="left", fill="both", expand=True)
         chapter_scroll = ttk.Scrollbar(self.chapters_view, command=chapter_canvas.yview)
@@ -200,6 +224,7 @@ class OpeningSchool(tk.Toplevel):
         sidebar.pack(side="left", fill="y", padx=(0, 12))
         sidebar.pack_propagate(False)
         self._button(sidebar, "← Các bài", self._show_chapters).pack(anchor="w", pady=(0, 12))
+        self._button(sidebar, "Ôn lại bài", self._reset_chapter_progress).pack(anchor="w", pady=(0, 12))
         self.study_heading = self._label(sidebar, "CÁC BIẾN TRONG BÀI", bold=True, color="orange")
         self.study_heading.pack(fill="x", pady=(0, 8))
         self.listbox = tk.Listbox(sidebar, bg="#302e2b", fg=PALETTE["ink"],
@@ -225,16 +250,20 @@ class OpeningSchool(tk.Toplevel):
                      state="readonly", width=11).pack(side="left", padx=6)
         self._button(profile, "Tìm lối chơi", self._quiz).pack(side="right")
         self.style_var.trace_add("write", lambda *_: self._save_profile())
-        self.side_var.trace_add("write", lambda *_: self._save_profile())
+        self.side_var.trace_add("write", lambda *_: self._side_changed())
         self.board = tk.Canvas(content, width=480, height=480, highlightthickness=0)
         self.board.pack(anchor="center")
         self.board.bind("<Button-1>", self._click_board)
         actions = tk.Frame(content, bg=PALETTE["panel"])
         actions.pack(fill="x", pady=(12, 8))
-        self._button(actions, "‹ Trước", self._back).pack(side="left")
-        self._button(actions, "Tiếp ›", self._next).pack(side="left", padx=7)
+        self.back_button = self._button(actions, "‹ Trước", self._back)
+        self.back_button.pack(side="left")
+        self.next_button = self._button(actions, "Tiếp ›", self._next)
+        self.next_button.pack(side="left", padx=7)
         self.practice_button = self._button(actions, "Luyện biến này", self._toggle_practice, True)
         self.practice_button.pack(side="left")
+        self.test_button = self._button(actions, "Kiểm tra kiến thức", self._toggle_test)
+        self.test_button.pack(side="left", padx=7)
         self._label(content, "LỜI GIẢNG THEO TỪNG NƯỚC", bold=True, color="orange").pack(anchor="w")
         self.lesson = tk.Text(content, height=6, wrap="word", relief="flat", bd=0,
                               bg=PALETTE["panel"], fg=PALETTE["ink"],
@@ -253,6 +282,64 @@ class OpeningSchool(tk.Toplevel):
                                           encoding="utf-8")
         except OSError:
             pass
+
+    def _side_changed(self):
+        self._save_profile()
+        if self.practice:
+            self._cancel_reply()
+            self.practice_side = self.side_var.get()
+            self.ply = 0
+            self.player_moves_done = 0
+            self.test_mistakes = 0
+            self.selected = None
+            self._render()
+            self._queue_reply()
+
+    def _cancel_reply(self):
+        if self.reply_job is not None:
+            self.after_cancel(self.reply_job)
+            self.reply_job = None
+
+    def _queue_reply(self):
+        if (not self.practice or self.line is None or self.reply_job is not None
+                or self.ply >= len(self.line.sans)):
+            return
+        if guided_move(self.line, self.ply, self.practice_side) is None:
+            self.status.set("Đối phương chuẩn bị đáp theo biến đang học…")
+            self.reply_job = self.after(380, self._advance_opponent)
+
+    def _advance_opponent(self):
+        self._cancel_reply()
+        if (not self.practice or self.line is None or self.ply >= len(self.line.sans)
+                or guided_move(self.line, self.ply, self.practice_side) is not None):
+            return
+        board = position_at(self.line, self.ply)
+        san = self.line.sans[self.ply]
+        board.parse_san(san)  # The line is legal before advancing its index.
+        self.ply += 1
+        self.selected = None
+        self.status.set(f"Đối phương đáp {san} theo biến · {self.ply}/{len(self.line.sans)} nước")
+        self._render()
+        if self.ply == len(self.line.sans) and self.player_moves_done:
+            self._complete_practice()
+
+    def _complete_practice(self):
+        if self.knowledge_test:
+            total = self.player_moves_done + self.test_mistakes
+            score = round(100 * self.player_moves_done / max(1, total))
+            if score >= 80:
+                due = self._record_practice(self.line, test_score=score)
+                message = f"Kiểm tra đạt {score}% · {self.test_mistakes} lần sai. Ôn tiếp: {due}."
+            else:
+                message = f"Kiểm tra đạt {score}% · {self.test_mistakes} lần sai. Hãy luyện lại rồi kiểm tra tiếp."
+        else:
+            due = self._record_practice(self.line)
+            message = f"Hoàn thành biến! Lần ôn tiếp theo: {due}."
+        self.practice = False
+        self.knowledge_test = False
+        self._update_session_buttons()
+        self._render()
+        self.status.set(message)
 
     def _quiz(self):
         dialog = tk.Toplevel(self)
@@ -350,9 +437,14 @@ class OpeningSchool(tk.Toplevel):
         self._render_gallery()
 
     def _show_gallery(self):
+        self._cancel_reply()
+        self.practice = False
+        self.knowledge_test = False
+        self._update_session_buttons()
         self.chapters_view.pack_forget()
         self.study_view.pack_forget()
         self.gallery.pack(fill="both", expand=True, before=self.status_label)
+        self._render_gallery()
 
     def _open_family(self, family: str):
         self.family = family
@@ -363,6 +455,10 @@ class OpeningSchool(tk.Toplevel):
         if self.family is None:
             self._show_gallery()
             return
+        self._cancel_reply()
+        self.practice = False
+        self.knowledge_test = False
+        self._update_session_buttons()
         self.gallery.pack_forget()
         self.study_view.pack_forget()
         self.chapters_view.pack(fill="both", expand=True, before=self.status_label)
@@ -380,7 +476,7 @@ class OpeningSchool(tk.Toplevel):
         for index, chapter in enumerate(chapters[self.chapter_page*12:(self.chapter_page+1)*12],
                                         start=self.chapter_page*12+1):
             lines = self.groups[self.family][chapter]
-            keys = [f"{line.eco}|{line.name}|{' '.join(line.sans)}" for line in lines]
+            keys = [progress_key(line) for line in lines]
             learned = sum(key in self.progress for key in keys)
             today = datetime.now(timezone.utc).date().isoformat()
             due = sum(self.progress.get(key, {}).get("due", "9999") <= today for key in keys)
@@ -417,55 +513,135 @@ class OpeningSchool(tk.Toplevel):
             self.listbox.selection_set(0)
             self._choose()
 
-    def _record_practice(self, line: OpeningLine):
-        key = f"{line.eco}|{line.name}|{' '.join(line.sans)}"
-        previous = self.progress.get(key, {})
-        count = previous.get("count", 0) + 1
-        interval = (1, 3, 7, 14, 30)[min(count - 1, 4)]
-        due = (datetime.now(timezone.utc) + timedelta(days=interval)).date().isoformat()
-        self.progress[key] = {"count": count, "due": due}
+    def _save_progress(self):
         try:
             self.progress_path.parent.mkdir(parents=True, exist_ok=True)
             self.progress_path.write_text(json.dumps(self.progress, ensure_ascii=False),
                                           encoding="utf-8")
         except OSError:
             pass
+
+    def _remove_progress(self, lines: list[OpeningLine]) -> int:
+        keys = {progress_key(line) for line in lines}
+        removed = sum(key in self.progress for key in keys)
+        for key in keys:
+            self.progress.pop(key, None)
+        self._save_progress()
+        return removed
+
+    def _reset_course_progress(self):
+        if self.family is None:
+            return
+        chapters = self.groups[self.family]
+        removed = self._remove_progress([line for lines in chapters.values() for line in lines])
+        self.chapter_page = 0
+        self._open_chapter(next(iter(chapters)))
+        self.status.set(f"Đã xóa tiến độ {removed} biến của {self.family}. Bắt đầu ôn từ bài đầu.")
+
+    def _reset_chapter_progress(self):
+        if self.family is None or self.chapter is None:
+            return
+        removed = self._remove_progress(self.groups[self.family][self.chapter])
+        self._open_chapter(self.chapter)
+        self.status.set(f"Đã xóa tiến độ {removed} biến của bài {self.chapter}. Bắt đầu ôn lại.")
+
+    def _record_practice(self, line: OpeningLine, test_score: int | None = None):
+        key = progress_key(line)
+        previous = self.progress.get(key, {})
+        count = previous.get("count", 0) + 1
+        interval = (1, 3, 7, 14, 30)[min(count - 1, 4)]
+        due = (datetime.now(timezone.utc) + timedelta(days=interval)).date().isoformat()
+        self.progress[key] = {"count": count, "due": due}
+        if test_score is not None:
+            self.progress[key]["test_score"] = test_score
+        elif "test_score" in previous:
+            self.progress[key]["test_score"] = previous["test_score"]
+        self._save_progress()
         return due
 
     def _choose(self, _event=None):
         selection = self.listbox.curselection()
         if not selection:
             return
+        self._cancel_reply()
         self.line = self.filtered[selection[0]]
         self.ply = 0
         self.selected = None
         self.practice = False
-        self.practice_button.configure(text="Luyện biến này")
+        self.knowledge_test = False
+        self.player_moves_done = 0
+        self._update_session_buttons()
         self._render()
 
     def _back(self):
+        if self.knowledge_test:
+            return
         if self.line and self.ply:
+            self._cancel_reply()
             self.ply -= 1
             self.selected = None
             self._render()
+            self._queue_reply()
 
     def _next(self):
+        if self.knowledge_test:
+            return
         if self.line and self.ply < len(self.line.sans):
+            self._cancel_reply()
             self.ply += 1
             self.selected = None
             self._render()
+            self._queue_reply()
 
     def _toggle_practice(self):
         if not self.line:
             return
+        if self.knowledge_test:
+            self.practice = False
+            self.knowledge_test = False
+        self._cancel_reply()
         self.practice = not self.practice
+        self.practice_side = self.side_var.get()
+        self.player_moves_done = 0
         self.ply = 0
         self.selected = None
-        self.practice_button.configure(text="Dừng luyện" if self.practice else "Luyện biến này")
+        self._update_session_buttons()
         self._render()
+        self._queue_reply()
+
+    def _toggle_test(self):
+        if not self.line:
+            return
+        self._cancel_reply()
+        if self.knowledge_test:
+            self.practice = False
+            self.knowledge_test = False
+        else:
+            self.practice = True
+            self.knowledge_test = True
+            self.practice_side = self.side_var.get()
+        self.player_moves_done = 0
+        self.test_mistakes = 0
+        self.ply = 0
+        self.selected = None
+        self._update_session_buttons()
+        self._render()
+        if self.knowledge_test:
+            self.status.set("Kiểm tra: tự nhớ nước đi, không có mũi tên hay lời giải trước. Đạt từ 80%.")
+            self._queue_reply()
+
+    def _update_session_buttons(self):
+        self.practice_button.configure(text="Dừng luyện" if self.practice and not self.knowledge_test
+                                       else "Luyện biến này")
+        self.test_button.configure(text="Dừng kiểm tra" if self.knowledge_test else "Kiểm tra kiến thức")
+        state = "disabled" if self.knowledge_test else "normal"
+        self.back_button.configure(state=state)
+        self.next_button.configure(state=state)
 
     def _click_board(self, event):
         if not self.practice or not self.line or self.ply >= len(self.line.sans):
+            return
+        if guided_move(self.line, self.ply, self.practice_side) is None:
             return
         col, row = event.x // 60, event.y // 60
         if not 0 <= col < 8 or not 0 <= row < 8:
@@ -482,21 +658,21 @@ class OpeningSchool(tk.Toplevel):
         chosen = chess.Move(self.selected, square, expected.promotion)
         self.selected = None
         if chosen != expected:
-            self.status.set("Nước này chưa thuộc biến đang học. Hãy thử lại hoặc bấm Tiếp để xem đáp án.")
+            if self.knowledge_test:
+                self.test_mistakes += 1
+                self.status.set(f"Chưa đúng · {self.test_mistakes} lần sai. Tự nghĩ và thử lại.")
+            else:
+                self.status.set("Nước này chưa thuộc biến đang học. Hãy thử lại hoặc bấm Tiếp để xem đáp án.")
             self._render()
             return
         self.ply += 1
-        if self.ply < len(self.line.sans):
-            response = position_at(self.line, self.ply)
-            player_side = self.side_var.get()
-            if player_side in ("Trắng", "Đen") and response.turn != (player_side == "Trắng"):
-                self.ply += 1
+        self.player_moves_done += 1
         if self.ply == len(self.line.sans):
-            due = self._record_practice(self.line)
-            self.status.set(f"Hoàn thành biến! Lần ôn tiếp theo: {due}.")
+            self._complete_practice()
         else:
             self.status.set(f"Đúng: {board.san(expected)} · {self.ply}/{len(self.line.sans)} nước")
         self._render()
+        self._queue_reply()
 
     def _render(self):
         self.board.delete("all")
@@ -526,11 +702,34 @@ class OpeningSchool(tk.Toplevel):
                     else:
                         self.board.create_text(x + 30, y + 30, text=piece.symbol(),
                                                font=("Segoe UI Symbol", 28))
-        message = lesson_for(self.line, self.ply) if self.line else "Chọn một khai cuộc ở danh sách bên trái."
+        if self.practice and not self.knowledge_test and self.line:
+            hint = guided_move(self.line, self.ply, self.practice_side)
+            if hint is not None:
+                x1 = chess.square_file(hint.from_square) * 60 + 30
+                y1 = (7 - chess.square_rank(hint.from_square)) * 60 + 30
+                x2 = chess.square_file(hint.to_square) * 60 + 30
+                y2 = (7 - chess.square_rank(hint.to_square)) * 60 + 30
+                piece = board.piece_at(hint.from_square)
+                points = ([x1, y1, x1, y2, x2, y2]
+                          if piece and piece.piece_type == chess.KNIGHT else
+                          [x1, y1, x2, y2])
+                self.board.create_line(*points, fill="#f5b529", width=7,
+                                       arrow=tk.LAST, arrowshape=(19, 22, 10),
+                                       capstyle="round", joinstyle="round",
+                                       tags="guide_arrow")
+        message = ("Kiểm tra kiến thức: hãy tự tìm nước tiếp theo trong biến đã học. "
+                   "Bên kia sẽ đáp theo biến. Không hiện lời giải cho đến khi kết thúc."
+                   if self.knowledge_test else
+                   lesson_for(self.line, self.ply) if self.line else
+                   "Chọn một khai cuộc ở danh sách bên trái.")
         self.lesson.configure(state="normal")
         self.lesson.delete("1.0", "end")
         self.lesson.insert("1.0", message)
         self.lesson.configure(state="disabled")
+
+    def destroy(self):
+        self._cancel_reply()
+        super().destroy()
 
 
 def show_opening_school(parent: tk.Misc, data_dir: Path, pieces_dir: Path):

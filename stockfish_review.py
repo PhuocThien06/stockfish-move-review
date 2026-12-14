@@ -392,7 +392,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.14.2 · Học khai cuộc theo khóa")
+        self.root.title("Stockfish Review · 2026.12.14.3 · Luyện và kiểm tra khai cuộc")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -904,7 +904,7 @@ class ChessReviewApp:
             scrollregion=self.overview_canvas.bbox("all")))
         self.overview_canvas.bind("<Configure>", lambda event: self.overview_canvas.itemconfigure(
             overview_window, width=event.width))
-        self.root.bind("<MouseWheel>", self._scroll_overview, add="+")
+        self.root.bind_all("<MouseWheel>", self._scroll_under_pointer, add="+")
         ttk.Label(overview_body, text="TỔNG QUAN · SIÊU SÂU 120 GIÂY", font=("Segoe UI", 16, "bold"),
                   foreground="#d5a36b").pack(anchor="w")
         self._build_accuracy_row(overview_body)
@@ -940,12 +940,34 @@ class ChessReviewApp:
         self.overview_chart = tk.Canvas(overview_body, height=90, bg="#302d28", highlightthickness=0)
         self.overview_chart.pack(fill="x")
 
-    def _scroll_overview(self, event: tk.Event) -> None:
-        widget = event.widget
+    def _scroll_under_pointer(self, event: tk.Event) -> None:
+        """Scroll the list or embedded pane under the pointer in any app window."""
+        try:
+            widget = self.root.winfo_containing(event.x_root, event.y_root)
+        except tk.TclError:
+            return
+        if isinstance(widget, (tk.Text, tk.Listbox, ttk.Treeview)):
+            # Tk's class binding already scrolls these controls. Handling them
+            # again at the global binding would scroll twice per wheel notch.
+            return
+        steps = -int(event.delta / 120)
+        if not steps and event.delta:
+            steps = -1 if event.delta > 0 else 1
+        if not steps:
+            return
         while widget is not None:
-            if widget is self.overview_panel:
-                self.overview_canvas.yview_scroll(-int(event.delta / 120), "units")
-                return
+            if isinstance(widget, (tk.Text, tk.Listbox, tk.Canvas, ttk.Treeview)):
+                try:
+                    first, last = widget.yview()
+                    if last - first < .999:
+                        widget.yview_scroll(steps, "units")
+                        return "break"
+                except tk.TclError:
+                    pass
+            page = getattr(widget, "wheel_page", None)
+            if page is not None:
+                page(steps)
+                return "break"
             widget = getattr(widget, "master", None)
 
     def _build_accuracy_row(self, parent: ttk.Frame) -> None:
