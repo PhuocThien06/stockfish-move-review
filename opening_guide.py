@@ -143,7 +143,13 @@ def opening_explanation(positions: list[chess.Board], player_color: chess.Color,
     valid_engine_move = engine_move is not None and engine_move in board.legal_moves
     if (node is None and previous_name is None and master_data is None
             and not (board.turn == player_color and valid_engine_move)):
-        return ""
+        if board.is_game_over():
+            return "Ván đã kết thúc; không còn nước đi tiếp để đề xuất."
+        if not turn_known:
+            return "Đã nhận diện quân, nhưng chưa xác định được bên tới lượt."
+        if board.turn == player_color:
+            return "Đang chờ Stockfish kiểm tra nước phù hợp với vị trí hiện tại."
+        return "Đến lượt đối phương. Gợi ý cho bạn sẽ cập nhật sau nước họ đi."
     official = master_data.get("opening") if master_data else None
     if (current_name and isinstance(official, dict)
             and official.get("eco") and official.get("name")):

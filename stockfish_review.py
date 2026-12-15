@@ -392,7 +392,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.15.6 · Gợi ý sau khai cuộc")
+        self.root.title("Stockfish Review · 2026.12.15.7 · Giữ khung gợi ý")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -3017,8 +3017,9 @@ class ChessReviewApp:
         except (OSError, ValueError):
             message = ""
         if not message:
-            self.opening_frame.pack_forget()
-            return
+            message = ("Đang chờ nhận diện lượt đi và kết quả Stockfish…"
+                       if self.live_turn_uncertain and not self.live_branch_active
+                       else "Đang chờ Stockfish kiểm tra vị trí hiện tại…")
         self.opening_text.configure(state="normal")
         self.opening_text.delete("1.0", "end")
         self.opening_text.insert("1.0", message)

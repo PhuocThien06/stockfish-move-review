@@ -47,17 +47,24 @@ class OpeningGuideTests(unittest.TestCase):
         self.assertIn("chưa xác định được bên tới lượt", explanation)
         self.assertNotIn("• ", explanation)
 
-    def test_does_not_invent_an_opening_from_unrecognized_midgame_position(self):
+    def test_unrecognized_finished_position_does_not_invent_an_opening(self):
         board = chess.Board("4k3/8/8/8/8/8/8/4K3 w - - 0 40")
-        self.assertEqual("", opening_explanation([board], chess.WHITE))
+        explanation = opening_explanation([board], chess.WHITE)
+        self.assertIn("Ván đã kết thúc", explanation)
+        self.assertNotIn("danh mục", explanation)
 
     def test_engine_suggestion_continues_beyond_opening(self):
         board = chess.Board("4k3/8/8/8/8/8/4P3/4K3 w - - 0 40")
         move = board.parse_san("e3")
-        self.assertEqual("", opening_explanation([board], chess.WHITE))
+        self.assertIn("Đang chờ Stockfish", opening_explanation([board], chess.WHITE))
         explanation = opening_explanation([board], chess.WHITE, engine_move=move)
         self.assertIn("Stockfish ưu tiên e3", explanation)
         self.assertNotIn("Book Move", explanation.split("Stockfish ưu tiên e3")[0])
+
+    def test_guidance_placeholder_stays_visible_on_opponent_turn(self):
+        board = chess.Board("4k3/8/8/8/8/8/4P3/4K3 b - - 0 40")
+        explanation = opening_explanation([board], chess.WHITE)
+        self.assertIn("Đến lượt đối phương", explanation)
 
     def test_nh3_after_kings_pawn_game_does_not_claim_current_opening(self):
         positions = play("e4", "e5", "Nh3")
