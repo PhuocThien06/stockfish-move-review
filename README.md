@@ -115,3 +115,5 @@ Bản 2026.12.14.7 mặc định hiện 5 hướng học tiêu biểu cho mỗi 
 Bản 2026.12.15.1 nhận diện thêm kiểu bàn xanh và quân viền trong ảnh người dùng cung cấp. Bộ đặc trưng cục bộ chỉ chứa mẫu hình quân và ô cờ, không chứa ảnh cửa sổ hoặc tên người chơi. App tìm đúng bàn 8×8 và tái hiện vị trí sau `1.e4 c5 2.Nf3 Nc6 3.d4` khi Đen ở dưới. Khi có khung bàn mà không đọc được quân, thông báo lỗi nay nêu đúng nguyên nhân. Bản chạy ở `D:\Chess\release-capture8\StockfishReview\StockfishReview.exe`.
 
 Bản 2026.12.15.2 cho phép bấm một lần vào ảnh xem trước để tự tìm bàn cờ trong toàn cửa sổ; thao tác kéo rộng vẫn được hỗ trợ. Điều này tránh lỗi “Vùng chọn quá nhỏ” khi người dùng chỉ bấm vào bàn. Kiểm tra thêm trên ảnh thứ hai cùng kiểu bàn xanh ở thế cờ ban đầu. Bản chạy ở `D:\Chess\release-capture9\StockfishReview\StockfishReview.exe`.
+
+Bản 2026.12.15.3 bổ sung mẫu hậu trắng trên ô tối của bàn xanh, đồng thời từ chối ảnh nếu ô có hình quân lại bị phân loại thành ô trống. Đã kiểm tra trên ảnh người dùng gửi: hậu g3 được giữ và đủ 25 quân. Bản chạy ở `D:\Chess\release-capture10\StockfishReview\StockfishReview.exe`.

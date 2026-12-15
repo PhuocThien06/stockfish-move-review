@@ -60,7 +60,9 @@ def read_pieces(image: Image.Image, flipped: bool, obscured=()) -> dict[int, che
             (distance, symbol), (runner_up, _) = ranked[:2]
             # A blue square from another piece set must fail instead of being
             # silently interpreted as a legal but incorrect position.
-            if distance > 28 or (symbol != "." and runner_up-distance < 1.0):
+            occupied_shape = float(np.mean(np.abs(observed))) > 9.0
+            if (distance > 28 or (symbol != "." and runner_up-distance < 1.0)
+                    or (symbol == "." and occupied_shape)):
                 raise ValueError(f"Không nhận rõ quân ở ô {chess.square_name(square)} trên bàn xanh.")
             if symbol != ".":
                 pieces[square] = chess.Piece.from_symbol(symbol)

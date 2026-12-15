@@ -54,3 +54,13 @@ class BoardLocatorTests(unittest.TestCase):
                                              True, chess.WHITE)
         self.assertEqual((148, 229, 541, 622), aligned)
         self.assertEqual(chess.STARTING_BOARD_FEN, board.board_fen())
+
+    @unittest.skipUnless(os.environ.get("STOCKFISH_BLUE_QUEEN_TEST_IMAGE"),
+                         "Requires the user-provided screenshot with a queen on g3")
+    def test_blue_board_does_not_drop_queen_on_dark_square(self):
+        with Image.open(os.environ["STOCKFISH_BLUE_QUEEN_TEST_IMAGE"]) as image:
+            aligned, board, _ = locate_board(image, (0, 55, 974, 582),
+                                             True, chess.WHITE)
+        self.assertEqual((128, 96, 519, 487), aligned)
+        self.assertEqual(chess.Piece(chess.QUEEN, chess.WHITE), board.piece_at(chess.G3))
+        self.assertEqual(25, len(board.piece_map()))
