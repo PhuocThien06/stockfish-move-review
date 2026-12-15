@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from analysis_core import LABELS, assess_move, configure_engine, open_engine
+from app_paths import app_home
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -46,7 +47,7 @@ def parse_args() -> argparse.Namespace:
     if not args.pgn.is_file():
         parser.error(f"Không tìm thấy tệp PGN: {args.pgn}")
     if args.csv is not None and not args.csv.is_absolute():
-        args.csv = Path("D:/Chess/data/reports") / args.csv
+        args.csv = app_home() / "data" / "reports" / args.csv
     return args
 
 
@@ -58,7 +59,7 @@ def engine_path(value: str) -> str:
     if path.is_file():
         return str(path.resolve())
     raise FileNotFoundError(
-        "Không tìm thấy Stockfish. Hãy thêm --stockfish \"D:\\Chess\\engine\\stockfish.exe\"."
+        f"Không tìm thấy Stockfish. Hãy thêm --stockfish \"{app_home() / 'engine' / 'stockfish.exe'}\"."
     )
 
 

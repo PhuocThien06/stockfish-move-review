@@ -1,5 +1,5 @@
 $project = $PSScriptRoot
-$launcher = Join-Path $project 'release-capture16\StockfishReview\StockfishReview.exe'
+$launcher = Join-Path $project 'release\StockfishReview\StockfishReview.exe'
 $icon = Join-Path $project 'assets\stockfish_review.ico'
 
 foreach ($path in @($launcher, $icon)) {
@@ -16,6 +16,6 @@ $shortcut.TargetPath = $launcher
 $shortcut.Arguments = ''
 $shortcut.WorkingDirectory = $project
 $shortcut.IconLocation = $icon + ',0'
-$shortcut.Description = 'Mở Stockfish Review từ D:\Chess'
+$shortcut.Description = 'Mở Stockfish Review'
 $shortcut.Save()
 Write-Output $shortcutPath

@@ -1,3 +1,7 @@
 @echo off
 cd /d "%~dp0"
-start "" "release-capture16\StockfishReview\StockfishReview.exe"
+if exist "release\StockfishReview\StockfishReview.exe" (
+    start "" "release\StockfishReview\StockfishReview.exe"
+) else (
+    ".venv\Scripts\python.exe" stockfish_review.py
+)

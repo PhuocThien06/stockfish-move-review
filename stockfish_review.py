@@ -32,6 +32,7 @@ from PIL import Image, ImageTk
 from analysis_core import (
     EngineSession, LABELS, score_text,
 )
+from app_paths import app_home
 from chesscom_import import sync_recent_games
 from coach import explain_move
 from grade_badges import draw_badge, make_badge, text_color
@@ -57,7 +58,7 @@ COACH_MOODS = {
     "inaccuracy": "thinking", "miss": "angry",
     "mistake": "angry", "blunder": "angry",
 }
-APP_HOME = Path("D:/Chess")
+APP_HOME = app_home()
 GAMES_DIR = APP_HOME / "data" / "games"
 REPORTS_DIR = APP_HOME / "data" / "reports"
 SQUARE = 64
@@ -3673,7 +3674,7 @@ def main() -> None:
         GAMES_DIR.mkdir(parents=True, exist_ok=True)
         REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        messagebox.showerror("Không tạo được thư mục D:\\Chess", str(exc))
+        messagebox.showerror(f"Không tạo được thư mục {APP_HOME}", str(exc))
         root.destroy()
         return
     ChessReviewApp(root)
