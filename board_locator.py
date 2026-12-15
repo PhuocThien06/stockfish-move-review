@@ -45,18 +45,23 @@ def locate_board(source, selection, flipped, turn):
                     if box[0] > 0 and box[1] > 0 and box[2] < small.width and box[3] < small.height:
                         candidates.add(box)
     ranked = sorted(candidates, key=lambda b: _border_alignment_score(small, b), reverse=True)
-    for box in ranked[:32]:
+    best_error = None
+    for index, box in enumerate(ranked[:32]):
         cropped = small.crop(box)
         try:
             board = recognize_board(cropped, flipped, turn, robust=True)
-        except ValueError:
+        except ValueError as exc:
+            if index == 0:
+                best_error = exc
             continue
         actual = (left+round(box[0]/scale), top+round(box[1]/scale),
                   left+round(box[2]/scale), top+round(box[3]/scale))
         native = source.crop(actual)
         try:
             confirmed = recognize_board(native, flipped, turn, robust=True)
-        except ValueError:
+        except ValueError as exc:
+            if index == 0:
+                best_error = exc
             continue
         if confirmed.board_fen() != board.board_fen():
             continue
@@ -64,6 +69,7 @@ def locate_board(source, selection, flipped, turn):
     if abs(region.width-region.height) <= min(region.size)*.06:
         return align_board(source, selection, flipped, turn)
     if ranked and _border_alignment_score(small, ranked[0]) > 45:
+        detail = f" Chi tiết: {best_error}" if best_error is not None else ""
         raise ValueError("Đã tìm thấy khung bàn 8×8 nhưng chưa nhận rõ quân cờ. "
-                         "Hãy kiểm tra kiểu quân, chiều bàn và lượt hiện tại.")
+                         "Hãy kiểm tra kiểu quân, chiều bàn và lượt hiện tại." + detail)
     raise ValueError("Chưa tìm thấy bàn 8×8 rõ trong vùng chọn; hãy để toàn bộ bàn hiện trong cửa sổ.")

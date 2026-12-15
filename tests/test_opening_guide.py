@@ -51,6 +51,14 @@ class OpeningGuideTests(unittest.TestCase):
         board = chess.Board("4k3/8/8/8/8/8/8/4K3 w - - 0 40")
         self.assertEqual("", opening_explanation([board], chess.WHITE))
 
+    def test_engine_suggestion_continues_beyond_opening(self):
+        board = chess.Board("4k3/8/8/8/8/8/4P3/4K3 w - - 0 40")
+        move = board.parse_san("e3")
+        self.assertEqual("", opening_explanation([board], chess.WHITE))
+        explanation = opening_explanation([board], chess.WHITE, engine_move=move)
+        self.assertIn("Stockfish ưu tiên e3", explanation)
+        self.assertNotIn("Book Move", explanation.split("Stockfish ưu tiên e3")[0])
+
     def test_nh3_after_kings_pawn_game_does_not_claim_current_opening(self):
         positions = play("e4", "e5", "Nh3")
         explanation = opening_explanation(positions, chess.BLACK, master_data={"moves": []})

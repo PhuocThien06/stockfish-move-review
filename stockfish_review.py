@@ -392,7 +392,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.15.5 · Thử lại ảnh bàn cờ")
+        self.root.title("Stockfish Review · 2026.12.15.6 · Gợi ý sau khai cuộc")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -784,7 +784,7 @@ class ChessReviewApp:
                                         state="disabled", style="Accent.TButton")
         self.review_button.pack(side="left", padx=(8, 0))
 
-        self.opening_frame = ttk.LabelFrame(self.analysis_panel, text="Hướng dẫn khai cuộc", padding=8)
+        self.opening_frame = ttk.LabelFrame(self.analysis_panel, text="Hướng dẫn nước đi", padding=8)
         self.opening_text = tk.Text(self.opening_frame, height=9, wrap="word",
                                     font=("Segoe UI", 10), state="disabled",
                                     bg="#302e2b", fg="#f3f1ed", borderwidth=0,

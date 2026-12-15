@@ -140,8 +140,9 @@ def opening_explanation(positions: list[chess.Board], player_color: chess.Color,
     current_name = (max(node.names, key=lambda entry: len(entry[1]))
                     if node and node.names else None)
     previous_name = guide.name(positions[:-1])
+    valid_engine_move = engine_move is not None and engine_move in board.legal_moves
     if (node is None and previous_name is None and master_data is None
-            and not (board.fullmove_number <= 12 and engine_move is not None)):
+            and not (board.turn == player_color and valid_engine_move)):
         return ""
     official = master_data.get("opening") if master_data else None
     if (current_name and isinstance(official, dict)
@@ -159,6 +160,8 @@ def opening_explanation(positions: list[chess.Board], player_color: chess.Color,
     elif previous_name:
         lines = [f"Tên ở vị trí trước: {previous_name[0]} · {previous_name[1]}. "
                  "Vị trí hiện tại không còn trong danh mục khai cuộc cục bộ."]
+    elif board.fullmove_number > 12:
+        lines = ["Vị trí hiện tại đã qua giai đoạn khai cuộc."]
     else:
         lines = ["Chưa xác định được tên khai cuộc từ vị trí này."]
 
@@ -168,10 +171,10 @@ def opening_explanation(positions: list[chess.Board], player_color: chess.Color,
         if last_move in previous.legal_moves:
             actor = "Bạn" if board.turn != player_color else "Đối phương"
             lines.append(f"{actor} vừa đi {previous.san(last_move)}.")
-    if node is None:
+    if node is None and board.fullmove_number <= 12:
         lines.append("Nước vừa đi có thể vẫn thuộc giai đoạn khai cuộc, nhưng không khớp "
                      "danh mục này; tên cũ không phải tên của thế cờ hiện tại.")
-    elif not node.next_moves:
+    elif node and not node.next_moves:
         lines.append("Danh mục dừng tại vị trí này. Nước tiếp theo sẽ không tự mang nhãn "
                      "Book Move, trừ khi chuyển vị vào một thế cờ đã được ghi lại.")
 
@@ -184,9 +187,8 @@ def opening_explanation(positions: list[chess.Board], player_color: chess.Color,
         lines.append("Đang tra các nước từng được chơi trong ván cao thủ Lichess…")
 
     out_of_catalog = node is None or not node.next_moves
-    valid_engine_move = engine_move is not None and engine_move in board.legal_moves
     if out_of_catalog and board.turn == player_color:
-        reentries = guide.reentries(board)
+        reentries = guide.reentries(board) if board.fullmove_number <= 12 else []
         if valid_engine_move:
             san = board.san(engine_move)
             match = next((entry for move, entry in reentries if move == engine_move), None)
@@ -216,7 +218,7 @@ def opening_explanation(positions: list[chess.Board], player_color: chess.Color,
             names = ", ".join(board.san(move) for move, _ in other_reentries[:3])
             lines.append(f"Có đường chuyển vị trực tiếp về danh mục qua {names}; "
                          "đó là các nước hợp lệ, chưa được xác nhận là nước mạnh nhất.")
-        elif not reentries:
+        elif not reentries and board.fullmove_number <= 12:
             lines.append("Chưa có nước hợp lệ nào chuyển ngay về danh mục; "
                          "hãy giữ nguyên tắc phát triển quân, tranh trung tâm và bảo vệ vua.")
     elif out_of_catalog and board.turn != player_color:
