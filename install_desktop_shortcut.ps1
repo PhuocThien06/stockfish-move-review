@@ -1,5 +1,9 @@
 $project = $PSScriptRoot
-$launcher = Join-Path $project 'release\StockfishReview\StockfishReview.exe'
+$releaseMarker = Join-Path $project 'current_release.txt'
+if (-not (Test-Path -LiteralPath $releaseMarker)) {
+    throw "Chưa có bản EXE đã kiểm tra: $releaseMarker"
+}
+$launcher = Join-Path $project (Get-Content -LiteralPath $releaseMarker -TotalCount 1)
 $icon = Join-Path $project 'assets\stockfish_review.ico'
 
 foreach ($path in @($launcher, $icon)) {

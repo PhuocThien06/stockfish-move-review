@@ -32,6 +32,13 @@ class AppHomeTests(unittest.TestCase):
              patch.object(sys, "executable", str(Path("C:/Apps/StockfishReview/StockfishReview.exe"))):
             self.assertEqual(Path("C:/Apps/StockfishReview").resolve(), app_home())
 
+    def test_versioned_release_keeps_project_data(self) -> None:
+        with patch.dict(os.environ, {}, clear=True), \
+             patch.object(sys, "frozen", True, create=True), \
+             patch.object(sys, "executable", str(Path(
+                 "C:/Chess/release-builds/20261216-120000/StockfishReview/StockfishReview.exe"))):
+            self.assertEqual(Path("C:/Chess").resolve(), app_home())
+
 
 if __name__ == "__main__":
     unittest.main()

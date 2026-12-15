@@ -32,7 +32,7 @@ python -m venv .venv
 .\build_exe.bat
 ```
 
-EXE nằm ở `release/StockfishReview/StockfishReview.exe`. Giữ thư mục `_internal` cạnh EXE. Script build chạy `--self-test` sau khi đóng gói; self-test cần `engine/stockfish.exe`. `run.bat` mở bản EXE nếu có, nếu chưa build sẽ mở bằng Python. Chạy `install_desktop_shortcut.ps1` để cập nhật shortcut trỏ tới bản `release`.
+Mỗi lần build tạo một bản riêng trong `release-builds/`, nên có thể build khi bản cũ vẫn đang mở. Giữ thư mục `_internal` cạnh EXE. Script build chạy `--self-test` (cần `engine/stockfish.exe`), rồi mới cập nhật `current_release.txt` và shortcut Desktop. `run.bat` mở bản EXE đã kiểm tra; nếu chưa build sẽ mở bằng Python.
 
 Mỗi lần push hoặc tạo pull request, GitHub Actions chạy bộ kiểm thử trên Windows. Xem [thiết kế và giới hạn hiện tại](docs/architecture.md), [lịch sử phát triển](docs/history.md) và [nguồn hình quân](pieces/ATTRIBUTION.txt).
 

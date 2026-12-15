@@ -3613,9 +3613,13 @@ class ChessReviewApp:
         self.executor.shutdown(wait=False)
         self.accuracy_engine.interrupt()
         self.accuracy_executor.submit(self.accuracy_engine.close)
-        self.accuracy_executor.shutdown(wait=False, cancel_futures=True)
-        self.stats_executor.shutdown(wait=False, cancel_futures=True)
-        self.overview_executor.shutdown(wait=False, cancel_futures=True)
+        self.accuracy_executor.shutdown(wait=False)
+        # These sessions also own Stockfish processes. Queue their cleanup on
+        # the same workers after interrupted searches finish.
+        self.stats_executor.submit(self.stats_engine.close)
+        self.stats_executor.shutdown(wait=False)
+        self.overview_executor.submit(self.overview_engine.close)
+        self.overview_executor.shutdown(wait=False)
         self.sync_executor.shutdown(wait=False, cancel_futures=True)
         self.opening_executor.shutdown(wait=False, cancel_futures=True)
         self.live_executor.shutdown(wait=False, cancel_futures=True)

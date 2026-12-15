@@ -15,6 +15,8 @@ def app_home() -> Path:
 
     if getattr(sys, "frozen", False):
         executable_dir = Path(sys.executable).resolve().parent
+        if executable_dir.parent.parent.name == "release-builds":
+            return executable_dir.parent.parent.parent
         if executable_dir.parent.name == "release":
             return executable_dir.parent.parent
         return executable_dir

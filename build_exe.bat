@@ -1,6 +1,4 @@
 @echo off
 cd /d "%~dp0"
-".venv\Scripts\python.exe" -m PyInstaller --clean --noconfirm --workpath work\build --distpath release StockfishReview.spec
-if errorlevel 1 exit /b 1
-start /wait "" "release\StockfishReview\StockfishReview.exe" --self-test
-if errorlevel 1 exit /b 1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0build_exe.ps1"
+exit /b %errorlevel%
