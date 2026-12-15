@@ -4,6 +4,17 @@ import numpy as np
 from PIL import Image
 
 
+def capture_selection(start, end, scale, image_size):
+    """A click selects the whole window for automatic board finding."""
+    box = (round(min(start[0], end[0]) / scale),
+           round(min(start[1], end[1]) / scale),
+           round(max(start[0], end[0]) / scale),
+           round(max(start[1], end[1]) / scale))
+    if min(box[2]-box[0], box[3]-box[1]) < 160:
+        return (0, 0, *image_size)
+    return box
+
+
 def locate_board(source, selection, flipped, turn):
     from live_capture import _border_alignment_score, recognize_board, align_board
     left, top, right, bottom = selection

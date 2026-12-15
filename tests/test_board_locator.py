@@ -5,11 +5,17 @@ from pathlib import Path
 import chess
 from PIL import Image
 
-from board_locator import locate_board
+from board_locator import capture_selection, locate_board
 from live_capture import recognize_board
 
 
 class BoardLocatorTests(unittest.TestCase):
+    def test_click_auto_finds_board_and_drag_keeps_selection(self):
+        self.assertEqual((0, 0, 1920, 1080),
+                         capture_selection((230, 300), (230, 300), .5, (1920, 1080)))
+        self.assertEqual((200, 200, 1000, 1000),
+                         capture_selection((100, 100), (500, 500), .5, (1920, 1080)))
+
     def test_broad_window_selection_and_high_resolution(self):
         with Image.open(Path(__file__).parent / "fixtures/textured_window.png") as source:
             for scale in (1, 2):
@@ -39,3 +45,12 @@ class BoardLocatorTests(unittest.TestCase):
         for san in ("e4", "c5", "Nf3", "Nc6", "d4"):
             expected.push_san(san)
         self.assertEqual(expected.board_fen(), board.board_fen())
+
+    @unittest.skipUnless(os.environ.get("STOCKFISH_BLUE_START_TEST_IMAGE"),
+                         "Requires the second user-provided blue-board screenshot")
+    def test_blue_board_start_position_inside_capture_dialog(self):
+        with Image.open(os.environ["STOCKFISH_BLUE_START_TEST_IMAGE"]) as image:
+            aligned, board, _ = locate_board(image, (20, 135, 996, 715),
+                                             True, chess.WHITE)
+        self.assertEqual((148, 229, 541, 622), aligned)
+        self.assertEqual(chess.STARTING_BOARD_FEN, board.board_fen())

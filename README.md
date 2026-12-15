@@ -113,3 +113,5 @@ Bản 2026.12.14.6 hỗ trợ kéo thả quân trong phần luyện biến và b
 Bản 2026.12.14.7 mặc định hiện 5 hướng học tiêu biểu cho mỗi khóa và 5 biến tiêu biểu trong từng bài để dễ nhìn tổng quan. Nút **Xem toàn bộ** mở đủ các bài hoặc biến còn lại; dữ liệu gốc và tiến độ không thay đổi. Bản chạy ở `D:\Chess\release-school7\StockfishReview\StockfishReview.exe`.
 
 Bản 2026.12.15.1 nhận diện thêm kiểu bàn xanh và quân viền trong ảnh người dùng cung cấp. Bộ đặc trưng cục bộ chỉ chứa mẫu hình quân và ô cờ, không chứa ảnh cửa sổ hoặc tên người chơi. App tìm đúng bàn 8×8 và tái hiện vị trí sau `1.e4 c5 2.Nf3 Nc6 3.d4` khi Đen ở dưới. Khi có khung bàn mà không đọc được quân, thông báo lỗi nay nêu đúng nguyên nhân. Bản chạy ở `D:\Chess\release-capture8\StockfishReview\StockfishReview.exe`.
+
+Bản 2026.12.15.2 cho phép bấm một lần vào ảnh xem trước để tự tìm bàn cờ trong toàn cửa sổ; thao tác kéo rộng vẫn được hỗ trợ. Điều này tránh lỗi “Vùng chọn quá nhỏ” khi người dùng chỉ bấm vào bàn. Kiểm tra thêm trên ảnh thứ hai cùng kiểu bàn xanh ở thế cờ ban đầu. Bản chạy ở `D:\Chess\release-capture9\StockfishReview\StockfishReview.exe`.

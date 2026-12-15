@@ -41,7 +41,7 @@ from live_capture import (LiveBoardTracker, WindowCaptureStream, align_board,
                           board_crop, infer_turn, recognize_board, reduce_glare,
                           visible_windows)
 from material import DISPLAY_ORDER, material_snapshot
-from board_locator import locate_board
+from board_locator import capture_selection, locate_board
 from window_layout import monitor_work_area, fit_window_bounds
 from opening_guide import fetch_master_opening, get_opening_guide, opening_explanation
 from opening_school import show_opening_school
@@ -392,7 +392,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.15.1 · Nhận diện bàn cờ xanh")
+        self.root.title("Stockfish Review · 2026.12.15.2 · Chọn bàn bằng một cú bấm")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -1076,7 +1076,7 @@ class ChessReviewApp:
         dialog.geometry("1000x740")
         dialog.transient(self.root)
         dialog.grab_set()
-        ttk.Label(dialog, text="Chọn cửa sổ, khoanh rộng quanh bàn hoặc bấm Tự tìm bàn; đặt lượt đi hiện tại.",
+        ttk.Label(dialog, text="Chọn cửa sổ, bấm lên bàn hoặc khoanh rộng quanh bàn; đặt lượt đi hiện tại.",
                   font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12, pady=(10, 5))
         titles = [f"{title[:95]}  [{hwnd}]" for hwnd, title in windows]
         selection = ttk.Combobox(dialog, values=titles, state="readonly")
@@ -1127,7 +1127,7 @@ class ChessReviewApp:
                               "recognized_fen": None})
                 preview.delete("all")
                 preview.create_image(0, 0, image=photo, anchor="nw")
-                status.set("Khoanh rộng chứa bàn cờ, hoặc bấm Tự tìm bàn để tìm trong toàn cửa sổ.")
+                status.set("Bấm một lần lên bàn, khoanh rộng quanh bàn, hoặc bấm Tự tìm bàn.")
             except Exception as exc:
                 status.set(f"Không chụp được cửa sổ này: {exc}")
 
@@ -1148,18 +1148,8 @@ class ChessReviewApp:
         def release(event: tk.Event) -> None:
             if state["start"] is None:
                 return
-            x, y = state["start"]
-            factor = state["scale"]
-            box = (round(min(x, event.x) / factor), round(min(y, event.y) / factor),
-                   round(max(x, event.x) / factor), round(max(y, event.y) / factor))
-            try:
-                if min(box[2]-box[0], box[3]-box[1]) < 160:
-                    raise ValueError("Vùng chọn quá nhỏ; hãy khoanh rộng bao quanh toàn bộ bàn cờ.")
-            except ValueError as exc:
-                state["box"] = None
-                status.set(str(exc))
-                return
-            state["box"] = box
+            state["box"] = capture_selection(
+                state["start"], (event.x, event.y), state["scale"], state["image"].size)
             state["begin_frame"] = None
             preview_position()
 
