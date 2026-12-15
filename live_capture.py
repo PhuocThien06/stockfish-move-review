@@ -279,33 +279,42 @@ def _robust_piece(signature: bytes, templates: dict[str, bytes],
     return symbol
 
 
+def _board_from_pieces(pieces: dict[int, chess.Piece], turn: chess.Color) -> chess.Board:
+    position = chess.Board(None)
+    for square, piece in pieces.items():
+        position.set_piece_at(square, piece)
+    position.turn = turn
+    for color, rank in ((chess.WHITE, 0), (chess.BLACK, 7)):
+        if position.piece_at(chess.square(4, rank)) == chess.Piece(chess.KING, color):
+            for file_ in (0, 7):
+                square = chess.square(file_, rank)
+                if position.piece_at(square) == chess.Piece(chess.ROOK, color):
+                    position.castling_rights |= chess.BB_SQUARES[square]
+    if not position.is_valid():
+        raise ValueError("Vị trí quân cờ chưa hợp lệ.")
+    return position
+
+
 def recognize_board(image: Image.Image, flipped: bool, turn: chess.Color,
                     *, robust: bool = False) -> chess.Board:
+    from capture_blue import _is_blue_board, read_pieces as read_blue_pieces
+    from capture_theme import read_pieces as read_green_pieces
+
+    blue_error = None
+    is_blue = _is_blue_board(image)
+    if is_blue:
+        try:
+            return _board_from_pieces(read_blue_pieces(image, flipped), turn)
+        except ValueError as exc:
+            blue_error = exc
     try:
         return _recognize_neo_board(image, flipped, turn, robust=robust)
     except ValueError as original:
-        from capture_blue import (_is_blue_board, read_pieces as read_blue_pieces)
-        from capture_theme import read_pieces as read_green_pieces
-        blue_error = None
-        is_blue = _is_blue_board(image)
-        for reader in (read_blue_pieces, read_green_pieces):
+        readers = (read_green_pieces,) if is_blue else (read_blue_pieces, read_green_pieces)
+        for reader in readers:
             try:
-                position = chess.Board(None)
-                for square, piece in reader(image, flipped).items():
-                    position.set_piece_at(square, piece)
-                position.turn = turn
-                for color, rank in ((chess.WHITE, 0), (chess.BLACK, 7)):
-                    if position.piece_at(chess.square(4, rank)) == chess.Piece(chess.KING, color):
-                        for file_ in (0, 7):
-                            square = chess.square(file_, rank)
-                            if position.piece_at(square) == chess.Piece(chess.ROOK, color):
-                                position.castling_rights |= chess.BB_SQUARES[square]
-                if not position.is_valid():
-                    raise ValueError("Vị trí quân cờ xanh chưa hợp lệ.")
-                return position
-            except ValueError as exc:
-                if is_blue and reader is read_blue_pieces:
-                    blue_error = exc
+                return _board_from_pieces(reader(image, flipped), turn)
+            except ValueError:
                 continue
         raise blue_error or original
 
@@ -372,10 +381,15 @@ def _recognize_neo_board(image: Image.Image, flipped: bool, turn: chess.Color,
 
 def _visible_pieces(image: Image.Image, flipped: bool,
                     obscured: set[int], *, robust: bool = False) -> dict[int, chess.Piece]:
+    from capture_blue import _is_blue_board, read_pieces as read_blue_pieces
+    if _is_blue_board(image):
+        try:
+            return read_blue_pieces(image, flipped, obscured)
+        except ValueError:
+            pass
     try:
         return _visible_neo_pieces(image, flipped, obscured, robust=robust)
     except ValueError:
-        from capture_blue import read_pieces as read_blue_pieces
         from capture_theme import read_pieces as read_green_pieces
         try:
             return read_blue_pieces(image, flipped, obscured)
@@ -629,6 +643,9 @@ class LiveBoardTracker:
     reference_annotations: set[int] = field(default_factory=set)
     unmatched_frames: int = 0
     last_unmatched: list[bytes] | None = None
+    deep_probe_signature: list[bytes] | None = None
+    deep_checked_signature: list[bytes] | None = None
+    deep_probe_since: float = 0.0
     pending_signature: list[bytes] | None = None
     pending_moves: list[chess.Move] | None = None
     pending_since: float = 0.0
@@ -642,6 +659,8 @@ class LiveBoardTracker:
         self.pending_delay = .12 if highlighted else .45
         self.last_unmatched = None
         self.unmatched_frames = 0
+        self.deep_probe_signature = None
+        self.deep_checked_signature = None
         return []
 
     def observe(self, image: Image.Image, now: float | None = None) -> list[chess.Move]:
@@ -664,6 +683,8 @@ class LiveBoardTracker:
                     self.pending_moves = None
                     self.unmatched_frames = 0
                     self.last_unmatched = None
+                    self.deep_probe_signature = None
+                    self.deep_checked_signature = None
                     return moves
                 return []
             # A reply may arrive before the first position has settled for
@@ -696,11 +717,11 @@ class LiveBoardTracker:
         if max(changes) < (4 if stable_annotations else 7):
             self.unmatched_frames = 0
             return []
-        if self.last_unmatched is not None and max(
+        same_unmatched = (self.last_unmatched is not None and max(
             _difference(a, b) for a, b in zip(self.last_unmatched, current)
-        ) < 2.5:
+        ) < 2.5)
+        if same_unmatched and not annotations:
             self.unmatched_frames += 1
-            return []
         candidates: list[tuple[float, chess.Move, set[int]]] = []
         seen: set[tuple[int, int]] = set()
         for move in sorted(self.board.legal_moves,
@@ -732,6 +753,32 @@ class LiveBoardTracker:
                          or highlighted == {move.from_square, move.to_square})):
                 return self._hold([move], current, now, highlighted)
 
+        # Animation frames vary on every capture. Running full piece reading
+        # and a two-ply search on each one creates a long queue. Wait for two
+        # matching frames, then search that settled position once.
+        if (self.deep_checked_signature is not None and max(
+            _difference(a, b) for a, b in zip(self.deep_checked_signature, current)
+        ) < 2.5):
+            return []
+        settled = (self.deep_probe_signature is not None and max(
+            _difference(a, b) for a, b in zip(self.deep_probe_signature, current)
+        ) < 2.5)
+        if not settled:
+            self.deep_probe_signature = current
+            self.deep_probe_since = now
+            self.last_unmatched = current
+            self.unmatched_frames = 0 if annotations else 1
+            return []
+        probe_since = self.deep_probe_since
+        self.deep_probe_signature = None
+        self.deep_checked_signature = current
+
+        def hold_settled(moves: list[chess.Move]) -> list[chess.Move]:
+            self._hold(moves, current, probe_since, highlighted)
+            if now - probe_since >= self.pending_delay:
+                return self.observe(image, now=now)
+            return []
+
         # Two moves may occur between captured frames. Match the visible piece
         # placement to legal pairs rather than guessing a single move.
         try:
@@ -750,7 +797,7 @@ class LiveBoardTracker:
                     self.unmatched_frames = 0
                 else:
                     self.last_unmatched = current
-                    self.unmatched_frames = 1
+                    self.unmatched_frames = max(1, self.unmatched_frames)
                 return []
         visible = set(chess.SQUARES) - annotations
 
@@ -770,6 +817,7 @@ class LiveBoardTracker:
                 self.reference_annotations = annotations
             self.unmatched_frames = 0
             self.last_unmatched = None
+            self.deep_checked_signature = None
             return []
         # Colored drawings can make the signature-based score too noisy, but
         # piece placement still gives an unambiguous legal move when readable.
@@ -783,7 +831,7 @@ class LiveBoardTracker:
         if len(singles) == 1:
             move = singles[0]
             if highlighted is None or highlighted == {move.from_square, move.to_square}:
-                return self._hold([move], current, now, highlighted)
+                return hold_settled([move])
         matches: list[tuple[chess.Move, chess.Move]] = []
         probe = self.board.copy(stack=False)
         for first in list(probe.legal_moves):
@@ -799,11 +847,10 @@ class LiveBoardTracker:
             pair = list(matches[0])
             if (highlighted is None or highlighted
                     == {pair[-1].from_square, pair[-1].to_square}):
-                return self._hold(pair, current, now, highlighted)
+                return hold_settled(pair)
+        self.last_unmatched = current
         if annotations:
-            self.last_unmatched = None
             self.unmatched_frames = 0
         else:
-            self.last_unmatched = current
-            self.unmatched_frames = 1
+            self.unmatched_frames = max(1, self.unmatched_frames)
         return []

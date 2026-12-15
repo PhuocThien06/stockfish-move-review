@@ -4,6 +4,7 @@ from pathlib import Path
 from collections import deque
 import threading
 import unittest
+from unittest.mock import patch
 
 import chess
 from PIL import Image, ImageDraw
@@ -304,6 +305,22 @@ class LiveCaptureTests(unittest.TestCase):
         board.push_san("Nc6")
         tracker.observe(render(board), now=.2)
         self.assertEqual(1, tracker.unmatched_frames)
+
+    def test_changing_animation_frames_skip_full_piece_read(self) -> None:
+        board = chess.Board()
+        tracker = LiveBoardTracker(board.copy(), False)
+        tracker.observe(render(board), now=0)
+        for san in ("e4", "e5", "Nf3"):
+            board.push_san(san)
+        first = render(board)
+        board.push_san("Nc6")
+        second = render(board)
+        with patch("live_capture.recognize_board", wraps=recognize_board) as reader:
+            tracker.observe(first, now=.05)
+            tracker.observe(second, now=.1)
+            reader.assert_not_called()
+            tracker.observe(second, now=.2)
+            self.assertGreater(reader.call_count, 0)
 
     def test_queued_premove_is_recorded_only_after_opponent_moves(self) -> None:
         board = chess.Board()

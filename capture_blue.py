@@ -29,11 +29,14 @@ def _feature(cell: Image.Image) -> np.ndarray:
 
 
 def _is_blue_board(frame: Image.Image) -> bool:
-    pixels = np.asarray(frame.resize((512, 512)).convert("RGB"))
+    pixels = np.asarray(frame.convert("RGB"))
+    height, width = pixels.shape[:2]
     samples = {False: [], True: []}
     for row in range(8):
         for col in range(8):
-            samples[bool((row + col) % 2)].append(pixels[row*64+5, col*64+5])
+            y = min(height - 1, (row * 64 + 5) * height // 512)
+            x = min(width - 1, (col * 64 + 5) * width // 512)
+            samples[bool((row + col) % 2)].append(pixels[y, x])
     colors = [np.median(np.asarray(samples[key]), axis=0) for key in (False, True)]
     dark, light = sorted(colors, key=lambda rgb: np.mean(rgb))
     return bool(dark[2] - dark[0] > 20 and np.mean(light) - np.mean(dark) > 22)

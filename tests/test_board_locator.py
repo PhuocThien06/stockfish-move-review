@@ -1,6 +1,7 @@
 import unittest
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 import chess
 from PIL import Image
@@ -78,6 +79,10 @@ class BoardLocatorTests(unittest.TestCase):
             self.assertEqual(chess.STARTING_BOARD_FEN,
                              recognize_board(crop.resize((size, size)), False,
                                              chess.WHITE, robust=True).board_fen())
+        with patch("live_capture._recognize_neo_board", side_effect=AssertionError(
+                "Blue boards should not enter the Neo decoder")):
+            self.assertEqual(chess.STARTING_BOARD_FEN,
+                             recognize_board(crop, False, chess.WHITE).board_fen())
 
     @unittest.skipUnless(os.environ.get("STOCKFISH_BLUE_MIDDLEGAME_TEST_IMAGE"),
                          "Requires the user-provided middlegame capture screenshot")
