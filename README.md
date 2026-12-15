@@ -1,4 +1,4 @@
-# Stockfish Move Review
+# Openning learning and moves review in chess
 
 Ứng dụng Python chạy trên Windows để tự đi cả hai bên, đánh giá nước vừa đi và xem lại những ván đã kết thúc. Mã nguồn, Stockfish, môi trường Python, PGN và báo cáo đều nằm trong `D:\Chess`.
 
