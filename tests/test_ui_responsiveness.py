@@ -85,17 +85,16 @@ class UiResponsivenessTests(unittest.TestCase):
                 self.assertEqual("EnergeticCyborg", load_last_username(games))
 
     def test_board_and_pieces_fit_after_window_moves_between_screen_sizes(self) -> None:
-        with patch.object(self.app, "_sync_games"):
-            self.root.state("normal")
-            self.root.deiconify()
-            self.root.geometry("1120x740+60+60")
-            self.root.update()
+        # CI often has one small virtual display. Exercise the two container
+        # sizes directly so the test does not depend on physical monitors.
+        with patch.object(self.app.main_container, "winfo_width", return_value=1120), \
+             patch.object(self.app.main_container, "winfo_height", return_value=740):
             self.app._fit_board_to_window()
             laptop_square = review.SQUARE
             self.assertEqual(chess.E4, self.app._event_square(SimpleNamespace(
                 x=4 * laptop_square + 2, y=4 * laptop_square + 2)))
-            self.root.geometry("1536x816+1920+50")
-            self.root.update()
+        with patch.object(self.app.main_container, "winfo_width", return_value=1536), \
+             patch.object(self.app.main_container, "winfo_height", return_value=816):
             self.app._fit_board_to_window()
         self.assertGreater(review.SQUARE, laptop_square)
         self.assertEqual(8 * review.SQUARE, int(self.app.board_canvas.cget("width")))
