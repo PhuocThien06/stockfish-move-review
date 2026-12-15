@@ -64,3 +64,17 @@ class BoardLocatorTests(unittest.TestCase):
         self.assertEqual((128, 96, 519, 487), aligned)
         self.assertEqual(chess.Piece(chess.QUEEN, chess.WHITE), board.piece_at(chess.G3))
         self.assertEqual(25, len(board.piece_map()))
+
+    @unittest.skipUnless(os.environ.get("STOCKFISH_BLUE_PIECES_TEST_IMAGE"),
+                         "Requires the user-provided high-resolution piece screenshot")
+    def test_high_resolution_blue_piece_set(self):
+        with Image.open(os.environ["STOCKFISH_BLUE_PIECES_TEST_IMAGE"]) as image:
+            aligned, board, crop = locate_board(image, (0, 0, *image.size),
+                                                False, chess.WHITE)
+        self.assertEqual(chess.STARTING_BOARD_FEN, board.board_fen())
+        self.assertEqual(32, len(board.piece_map()))
+        self.assertGreater(aligned[0], 0)
+        for size in (384, 512, 776, 1024):
+            self.assertEqual(chess.STARTING_BOARD_FEN,
+                             recognize_board(crop.resize((size, size)), False,
+                                             chess.WHITE, robust=True).board_fen())

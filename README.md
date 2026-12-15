@@ -117,3 +117,5 @@ Bản 2026.12.15.1 nhận diện thêm kiểu bàn xanh và quân viền trong �
 Bản 2026.12.15.2 cho phép bấm một lần vào ảnh xem trước để tự tìm bàn cờ trong toàn cửa sổ; thao tác kéo rộng vẫn được hỗ trợ. Điều này tránh lỗi “Vùng chọn quá nhỏ” khi người dùng chỉ bấm vào bàn. Kiểm tra thêm trên ảnh thứ hai cùng kiểu bàn xanh ở thế cờ ban đầu. Bản chạy ở `D:\Chess\release-capture9\StockfishReview\StockfishReview.exe`.
 
 Bản 2026.12.15.3 bổ sung mẫu hậu trắng trên ô tối của bàn xanh, đồng thời từ chối ảnh nếu ô có hình quân lại bị phân loại thành ô trống. Đã kiểm tra trên ảnh người dùng gửi: hậu g3 được giữ và đủ 25 quân. Bản chạy ở `D:\Chess\release-capture10\StockfishReview\StockfishReview.exe`.
+
+Bản 2026.12.15.4 bổ sung 64 mẫu ô từ ảnh bộ quân xanh độ phân giải cao do người dùng cung cấp. Ảnh này được nhận đúng ở các kích thước 384–1024 px và các ảnh bàn xanh cũ vẫn được kiểm tra. Bản chạy ở `D:\Chess\release-capture11\StockfishReview\StockfishReview.exe`.
