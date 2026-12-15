@@ -52,4 +52,7 @@ def locate_board(source, selection, flipped, turn):
         return actual, confirmed, native
     if abs(region.width-region.height) <= min(region.size)*.06:
         return align_board(source, selection, flipped, turn)
+    if ranked and _border_alignment_score(small, ranked[0]) > 45:
+        raise ValueError("Đã tìm thấy khung bàn 8×8 nhưng chưa nhận rõ quân cờ. "
+                         "Hãy kiểm tra kiểu quân, chiều bàn và lượt hiện tại.")
     raise ValueError("Chưa tìm thấy bàn 8×8 rõ trong vùng chọn; hãy để toàn bộ bàn hiện trong cửa sổ.")

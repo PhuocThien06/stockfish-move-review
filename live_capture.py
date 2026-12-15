@@ -284,23 +284,26 @@ def recognize_board(image: Image.Image, flipped: bool, turn: chess.Color,
     try:
         return _recognize_neo_board(image, flipped, turn, robust=robust)
     except ValueError as original:
-        from capture_theme import read_pieces
-        try:
-            position = chess.Board(None)
-            for square, piece in read_pieces(image, flipped).items():
-                position.set_piece_at(square, piece)
-            position.turn = turn
-            for color, rank in ((chess.WHITE, 0), (chess.BLACK, 7)):
-                if position.piece_at(chess.square(4, rank)) == chess.Piece(chess.KING, color):
-                    for file_ in (0, 7):
-                        square = chess.square(file_, rank)
-                        if position.piece_at(square) == chess.Piece(chess.ROOK, color):
-                            position.castling_rights |= chess.BB_SQUARES[square]
-            if not position.is_valid():
-                raise ValueError("Vị trí quân cờ xanh chưa hợp lệ.")
-            return position
-        except ValueError:
-            raise original
+        from capture_blue import read_pieces as read_blue_pieces
+        from capture_theme import read_pieces as read_green_pieces
+        for reader in (read_blue_pieces, read_green_pieces):
+            try:
+                position = chess.Board(None)
+                for square, piece in reader(image, flipped).items():
+                    position.set_piece_at(square, piece)
+                position.turn = turn
+                for color, rank in ((chess.WHITE, 0), (chess.BLACK, 7)):
+                    if position.piece_at(chess.square(4, rank)) == chess.Piece(chess.KING, color):
+                        for file_ in (0, 7):
+                            square = chess.square(file_, rank)
+                            if position.piece_at(square) == chess.Piece(chess.ROOK, color):
+                                position.castling_rights |= chess.BB_SQUARES[square]
+                if not position.is_valid():
+                    raise ValueError("Vị trí quân cờ xanh chưa hợp lệ.")
+                return position
+            except ValueError:
+                continue
+        raise original
 
 
 def _recognize_neo_board(image: Image.Image, flipped: bool, turn: chess.Color,
@@ -368,8 +371,12 @@ def _visible_pieces(image: Image.Image, flipped: bool,
     try:
         return _visible_neo_pieces(image, flipped, obscured, robust=robust)
     except ValueError:
-        from capture_theme import read_pieces
-        return read_pieces(image, flipped, obscured)
+        from capture_blue import read_pieces as read_blue_pieces
+        from capture_theme import read_pieces as read_green_pieces
+        try:
+            return read_blue_pieces(image, flipped, obscured)
+        except ValueError:
+            return read_green_pieces(image, flipped, obscured)
 
 
 def _visible_neo_pieces(image: Image.Image, flipped: bool,
