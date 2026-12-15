@@ -392,7 +392,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.15.7 · Giữ khung gợi ý")
+        self.root.title("Stockfish Review · 2026.12.15.8 · Đánh giá nhanh")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -2979,7 +2979,7 @@ class ChessReviewApp:
         self.analysis_job = None
         self._request_analysis()
 
-    def _refresh_opening_guide(self) -> None:
+    def _refresh_opening_guide(self, analysis_override: dict | None = None) -> None:
         if not hasattr(self, "opening_frame"):
             return
         if self.live_tracker is None or self.review_stage == "overview":
@@ -3004,7 +3004,7 @@ class ChessReviewApp:
                 future = self.opening_executor.submit(fetch_master_opening, board.copy(stack=False))
                 future.add_done_callback(lambda finished, position=key:
                                          self.opening_results.put((position, finished)))
-            analysis = self.analysis_cache.get((self.ply, self.full)) or self.analysis_cache.get(
+            analysis = analysis_override or self.analysis_cache.get((self.ply, self.full)) or self.analysis_cache.get(
                 (self.ply, not self.full), {})
             message = opening_explanation(
                 self.positions[:self.ply + 1], chess.BLACK if self.flipped else chess.WHITE,
@@ -3239,8 +3239,8 @@ class ChessReviewApp:
             seconds, self.reviewing and self.review_stage == "step",
             lambda score, white_ep: self.progress_results.put((generation, score, white_ep)),
             cancel,
-            (lambda result: self._queue_quick_assessment(generation, result))
-            if self.reviewing and self.review_stage == "step" else None,
+            lambda result: self._queue_quick_assessment(generation, result),
+            self.live_tracker is not None or not self.reviewing,
         )
         self.future.add_done_callback(lambda future: self.results.put((generation, future)))
 
@@ -3284,7 +3284,7 @@ class ChessReviewApp:
                 if result.get("provisional"):
                     self._display_analysis(result)
                     self.grade_var.set(self.grade_var.get() + " (tạm)")
-                    self.status_var.set("Đang kiểm tra lại · 1 giây/lượt tìm kiếm…")
+                    self.status_var.set("Đã có đánh giá nhanh · Stockfish đang kiểm tra lại…")
                     continue
                 self.analysis_cancel = None
                 self.analysis_cache[(self.ply, self.full)] = result
@@ -3328,6 +3328,8 @@ class ChessReviewApp:
                 notes.append("Các phương án mạnh từ vị trí hiện tại:")
                 for index, (score, line) in enumerate(result["lines"], 1):
                     notes.append(f"{index}. {line}  (Trắng: {score})")
+            elif result.get("provisional"):
+                notes.append("Đang kiểm tra các phương án từ vị trí hiện tại…")
             else:
                 notes.append("Ván đã kết thúc; không còn nước đi tiếp.")
             self.full_text.configure(state="normal")
@@ -3336,7 +3338,7 @@ class ChessReviewApp:
             self.full_text.configure(state="disabled")
         self.status_var.set("")
         if self.live_tracker is not None:
-            self._refresh_opening_guide()
+            self._refresh_opening_guide(analysis_override=result)
 
     def _dismiss_coach_panel(self) -> None:
         if self.coach_close is not None:

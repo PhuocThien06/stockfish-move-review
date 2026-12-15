@@ -258,9 +258,11 @@ def classify_move(
 
 def assess_move(
     engine: chess.engine.SimpleEngine, board: chess.Board,
-    move: chess.Move, seconds: float,
+    move: chess.Move, seconds: float, *, recheck_severe: bool = True,
 ) -> dict:
     result = _assess_move_once(engine, board, move, seconds)
+    if not recheck_severe:
+        return result
     # A short search can mistake a tactical move for a blunder. Recheck only
     # this severe label so a long PGN overview remains responsive.
     if result["category"] == "blunder" and seconds < 1.5:
@@ -317,6 +319,7 @@ def analyze_position(
     full: bool,
     seconds: float,
     show_best_arrow: bool = False,
+    *, recheck_severe: bool = True, reuse_played_line: bool = False,
 ) -> dict:
     result = {
         "category": "", "detail": "", "score": None, "white_ep": 0.5,
@@ -324,7 +327,8 @@ def analyze_position(
         "next_best_move": None, "next_best_line": [],
     }
     if before is not None and played_move is not None:
-        assessment = assess_move(engine, before, played_move, seconds)
+        assessment = assess_move(engine, before, played_move, seconds,
+                                 recheck_severe=recheck_severe)
         result.update({
             "category": assessment["category"],
             "score": assessment["white_score"],
@@ -344,7 +348,7 @@ def analyze_position(
         if reply_line and reply_line[0] in current.legal_moves:
             result["next_best_move"] = reply_line[0]
             result["next_best_line"] = reply_line[:3]
-    elif not current.is_game_over():
+    elif not full and not current.is_game_over():
         info = engine.analyse(current, chess.engine.Limit(time=seconds),
                               info=chess.engine.INFO_SCORE | chess.engine.INFO_PV)
         result["score"] = info["score"].pov(chess.WHITE)
@@ -353,7 +357,13 @@ def analyze_position(
             result["next_best_move"] = info["pv"][0]
             result["next_best_line"] = info["pv"][:3]
 
-    if full and not current.is_game_over():
+    if full and not current.is_game_over() and reuse_played_line and result["next_best_move"]:
+        # The forced-root PV already searched the actual position after the
+        # played move. Reuse its best reply while tracking instead of running
+        # a third search of the same position.
+        result["lines"].append((score_text(result["score"]),
+                                variation_text(current, result["next_best_line"])))
+    elif full and not current.is_game_over():
         lines = engine.analyse(
             current, chess.engine.Limit(time=seconds),
             multipv=min(3, current.legal_moves.count()),
@@ -374,7 +384,8 @@ def analyze_position(
             if lines[0].get("pv"):
                 result["next_best_move"] = lines[0]["pv"][0]
                 result["next_best_line"] = lines[0]["pv"][:3]
-    elif before is not None and not current.is_game_over():
+    elif (before is not None and not current.is_game_over()
+          and not (reuse_played_line and result["next_best_move"])):
         next_info = engine.analyse(
             current, chess.engine.Limit(time=seconds),
             info=chess.engine.INFO_SCORE | chess.engine.INFO_PV,
@@ -457,6 +468,7 @@ class EngineSession:
         preview_callback=None,
         cancel_event: threading.Event | None = None,
         quick_result_callback=None,
+        fast_current: bool = False,
     ) -> dict:
         cancel = cancel_event or threading.Event()
         with self._lock:
@@ -474,10 +486,14 @@ class EngineSession:
                         preview_callback(info["score"].pov(chess.WHITE),
                                          expected_points(info, chess.WHITE))
                     if quick_result_callback is not None:
-                        quick = analyze_position(proxy, before, move, current, False, 0.2)
+                        quick = analyze_position(
+                            proxy, before, move, current, False, 0.2,
+                            recheck_severe=False, reuse_played_line=fast_current,
+                        )
                         quick_result_callback(quick)
                     return analyze_position(
                         proxy, before, move, current, full, seconds, show_best_arrow,
+                        reuse_played_line=fast_current,
                     )
                 except InterruptedError:
                     raise
