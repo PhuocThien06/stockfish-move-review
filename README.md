@@ -119,3 +119,5 @@ Bản 2026.12.15.2 cho phép bấm một lần vào ảnh xem trước để t�
 Bản 2026.12.15.3 bổ sung mẫu hậu trắng trên ô tối của bàn xanh, đồng thời từ chối ảnh nếu ô có hình quân lại bị phân loại thành ô trống. Đã kiểm tra trên ảnh người dùng gửi: hậu g3 được giữ và đủ 25 quân. Bản chạy ở `D:\Chess\release-capture10\StockfishReview\StockfishReview.exe`.
 
 Bản 2026.12.15.4 bổ sung 64 mẫu ô từ ảnh bộ quân xanh độ phân giải cao do người dùng cung cấp. Ảnh này được nhận đúng ở các kích thước 384–1024 px và các ảnh bàn xanh cũ vẫn được kiểm tra. Bản chạy ở `D:\Chess\release-capture11\StockfishReview\StockfishReview.exe`.
+
+Bản 2026.12.15.5 khi chọn bàn sẽ thử lại tối đa hai ảnh mới nếu ảnh đầu chưa đọc được (ví dụ quân đang chuyển động), rồi cập nhật ảnh xem trước khớp với vị trí đã nhận. Ảnh lỗi bàn xanh giữa ván do người dùng gửi đã được kiểm tra: hai hậu và toàn bộ vị trí được nhận đúng. Bản chạy ở `D:\Chess\release-capture12\StockfishReview\StockfishReview.exe`.

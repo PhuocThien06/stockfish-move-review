@@ -78,3 +78,13 @@ class BoardLocatorTests(unittest.TestCase):
             self.assertEqual(chess.STARTING_BOARD_FEN,
                              recognize_board(crop.resize((size, size)), False,
                                              chess.WHITE, robust=True).board_fen())
+
+    @unittest.skipUnless(os.environ.get("STOCKFISH_BLUE_MIDDLEGAME_TEST_IMAGE"),
+                         "Requires the user-provided middlegame capture screenshot")
+    def test_blue_middlegame_full_dialog_screenshot(self):
+        with Image.open(os.environ["STOCKFISH_BLUE_MIDDLEGAME_TEST_IMAGE"]) as image:
+            aligned, board, _ = locate_board(image, (0, 80, 978, 669),
+                                             False, chess.WHITE)
+        self.assertEqual((130, 183, 523, 576), aligned)
+        self.assertEqual("5rk1/p1p3p1/1p1p3p/3P2rq/2P3P1/2PQ3P/PR3P2/5RK1",
+                         board.board_fen())

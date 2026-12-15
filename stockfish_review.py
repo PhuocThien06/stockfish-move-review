@@ -392,7 +392,7 @@ class ChessReviewApp:
     def __init__(self, root: tk.Tk) -> None:
         global SQUARE, BOARD_SIZE
         self.root = root
-        self.root.title("Stockfish Review · 2026.12.15.4 · Nhận diện bộ quân xanh")
+        self.root.title("Stockfish Review · 2026.12.15.5 · Thử lại ảnh bàn cờ")
         self.root.geometry("1220x770")
         self.root.minsize(1080, 680)
         if sys.platform == "win32":
@@ -1238,10 +1238,29 @@ class ChessReviewApp:
             state["recognition_revision"] = revision
             status.set("Đang tự tìm khung bàn và nhận quân…")
             begin_button.configure(state="disabled")
-            task = self.live_executor.submit(
-                read_position, state["image"], state["box"], need_turn=False,
-                selected_turn=turn_selection.current(), orientation=flipped.get(),
-            )
+            original = state["image"]
+            requested_box = state["box"]
+            stream = state["stream"]
+            selected_turn = turn_selection.current()
+            orientation = flipped.get()
+
+            def recognize_current_frame():
+                source = original
+                for attempt in range(3):
+                    try:
+                        aligned, board, cropped = read_position(
+                            source, requested_box, need_turn=False,
+                            selected_turn=selected_turn, orientation=orientation)
+                        return aligned, board, cropped, source
+                    except ValueError:
+                        if attempt == 2 or stream is None or stream.closed:
+                            raise
+                        # A capture can land during the movement animation.
+                        # Read a new frame instead of retrying the same image.
+                        time.sleep(0.16)
+                        source = stream.latest(timeout=1)
+
+            task = self.live_executor.submit(recognize_current_frame)
 
             def poll():
                 if not dialog.winfo_exists() or revision != state.get("recognition_revision"):
@@ -1251,12 +1270,21 @@ class ChessReviewApp:
                     return
                 begin_button.configure(state="normal")
                 try:
-                    aligned, board, _ = task.result()
+                    aligned, board, _, source = task.result()
                 except Exception as exc:
                     state["recognized_fen"] = None
                     preview.delete("recognized_preview")
                     status.set(f"Chưa đọc rõ bàn cờ: {exc}")
                     return
+                if source is not original:
+                    factor = state["scale"]
+                    display = reduce_glare(source.resize((round(source.width * factor),
+                                                          round(source.height * factor))))
+                    state["image"] = source
+                    state["photo"] = ImageTk.PhotoImage(display)
+                    preview.delete("all")
+                    preview.create_image(0, 0, image=state["photo"], anchor="nw")
+                    state["rectangle"] = None
                 state["box"] = aligned
                 state["recognized_fen"] = board.board_fen()
                 factor = state["scale"]
