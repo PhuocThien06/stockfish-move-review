@@ -6,7 +6,7 @@ from pathlib import Path
 import chess
 from PIL import Image
 
-from live_capture import recognize_board
+from live_capture import _highlighted_squares, infer_turn, recognize_board
 
 
 class BlueEndgameTests(unittest.TestCase):
@@ -20,6 +20,10 @@ class BlueEndgameTests(unittest.TestCase):
                     self.assertEqual(expected, board.board_fen())
                     self.assertEqual(chess.Piece(chess.KING, chess.WHITE),
                                      board.piece_at(chess.H1))
+                    self.assertEqual({chess.D1, chess.F1},
+                                     _highlighted_squares(image.resize((size, size)), True))
+                    self.assertEqual(chess.BLACK,
+                                     infer_turn(image.resize((size, size)), board, True))
 
 
 if __name__ == "__main__":

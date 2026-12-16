@@ -574,13 +574,14 @@ def _highlighted_squares(image: Image.Image, flipped: bool) -> set[int] | None:
             square = chess.square(file_, rank)
             base = backgrounds[(file_ + rank) % 2 == 0]
             pixel = frame.getpixel((col * 64 + 4, row * 64 + 4))
-            # Chess.com uses yellow-green for the previous move. Right-click
-            # red squares also change this corner pixel, but shift green away
-            # from red in the opposite direction. Do not mistake those marks
-            # for the last move (or for a clue about whose turn it is).
+            # The classic board marks the previous move yellow-green. Blue
+            # themes mark it cyan: both green and blue rise relative to red.
+            # A red right-click marker has the opposite channel shift.
             if (sum(abs(pixel[channel] - base[channel]) for channel in range(3)) >= 40
                     and (pixel[1] - pixel[0]) - (base[1] - base[0]) >= 8
-                    and pixel[1] > pixel[2]):
+                    and (pixel[1] > pixel[2] or
+                         ((pixel[2] - pixel[0]) - (base[2] - base[0]) >= 12
+                          and pixel[2] >= pixel[1]))):
                 marked.add(square)
     return marked if len(marked) == 2 else None
 
