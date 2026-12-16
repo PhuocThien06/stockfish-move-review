@@ -491,7 +491,7 @@ class OpeningSchool(tk.Toplevel):
             for col in range(8):
                 x, y = col * step, row * step
                 canvas.create_rectangle(x, y, x + step, y + step,
-                                        fill="#e3d6bd" if (row + col) % 2 == 0 else "#829a6b",
+                                        fill=PALETTE["light"] if (row + col) % 2 == 0 else PALETTE["dark"],
                                         outline="")
                 piece = board.piece_at(chess.square(col, 7 - row))
                 if piece:

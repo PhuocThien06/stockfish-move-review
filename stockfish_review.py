@@ -3056,7 +3056,7 @@ class ChessReviewApp:
                 file_ = 7 - col if self.flipped else col
                 rank_ = row if self.flipped else 7 - row
                 sq = chess.square(file_, rank_)
-                color = "#eeeed2" if (file_ + rank_) % 2 else "#769656"
+                color = "#f0d9b5" if (file_ + rank_) % 2 else "#b58863"
                 if previous and sq in (previous.from_square, previous.to_square):
                     color = "#f5f682" if (file_ + rank_) % 2 else "#baca44"
                 if sq == self.selected_square:
