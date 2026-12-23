@@ -9,6 +9,7 @@
 - Học khai cuộc theo họ, nhánh và biến; luyện tập, kiểm tra kiến thức và lưu tiến độ.
 - Tùy chọn nhận diện bàn cờ từ ảnh chụp cửa sổ Windows. Kết quả phụ thuộc chất lượng ảnh và bộ quân; khi ảnh không đủ rõ, ứng dụng không thể bảo đảm khôi phục mọi nước đã bị bỏ lỡ.
 - Lưu ván và danh sách yêu thích trên máy; xóa các PGN không yêu thích sau 30 ngày.
+- Thống kê cá nhân từ lịch sử ván đã kết thúc: kết quả theo màu quân, nhịp cờ, khai cuộc và tháng. Nút cam **Thống kê cá nhân** có thể đồng bộ toàn bộ lịch sử công khai qua Chess.com PubAPI. Lịch sử này lưu riêng trong `data/personal_history/<tên-tài-khoản>` để xem lâu dài; quy tắc xóa PGN 30 ngày của `data/games` không tác động tới nó. Kết quả là thống kê mô tả, không phải điểm Advanced Stats hay độ chính xác của Chess.com. Ứng dụng độc lập, không liên kết với Chess.com.
 
 Nhãn nước đi và độ chính xác là **ước lượng của ứng dụng**, không phải kết quả chính thức của Chess.com. Không dùng phân tích Stockfish trong một ván trực tuyến với người thật đang diễn ra; xem [Fair Play của Chess.com](https://support.chess.com/en/articles/8568369-what-do-i-need-to-know-about-fair-play-on-chess-com).
 

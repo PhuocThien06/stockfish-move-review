@@ -46,6 +46,7 @@ from board_locator import capture_selection, locate_board
 from window_layout import monitor_work_area, fit_window_bounds
 from opening_guide import fetch_master_opening, get_opening_guide, opening_explanation
 from opening_school import show_opening_school
+from personal_stats_ui import show_personal_stats
 
 
 PIECES = {
@@ -706,6 +707,9 @@ class ChessReviewApp:
         ttk.Button(top, text="Ván đã lưu", command=self._open_saved_games).pack(side="left", padx=(8, 0))
         ttk.Button(top, text="Thư viện khai cuộc", command=lambda: show_opening_school(
             self.root, GAMES_DIR.parent, Path(__file__).resolve().parent / "pieces"),
+            style="Accent.TButton").pack(side="left", padx=(8, 0))
+        ttk.Button(top, text="Thống kê cá nhân", command=lambda: show_personal_stats(
+            self.root, GAMES_DIR.parent, self.username_var.get().strip()),
             style="Accent.TButton").pack(side="left", padx=(8, 0))
 
         live_row = ttk.Frame(self.root, padding=(18, 8, 18, 9))
