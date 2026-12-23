@@ -495,6 +495,7 @@ class ChessReviewApp:
         self.bar_target_share = 0.5
         self.bar_last_score: chess.engine.Score | None = None
         self.bar_job: str | None = None
+        self.bar_hovered = False
         self.best_arrow_cache: dict[int, chess.Move] = {}
         self.reviewing = False
         self.review_stage = "manual"
@@ -701,10 +702,14 @@ class ChessReviewApp:
         ttk.Entry(account, textvariable=self.username_var, width=18).pack(side="left")
         ttk.Button(account, text="Đồng bộ", style="Accent.TButton",
                    command=lambda: self._sync_games(auto_load=True)).pack(side="left", padx=(8, 0))
-        ttk.Button(top, text="Ván mới", command=self._new_game).pack(side="left")
-        ttk.Button(top, text="Mở PGN", command=self._open_pgn).pack(side="left", padx=(8, 0))
-        ttk.Button(top, text="Dán PGN", command=self._paste_pgn).pack(side="left", padx=(8, 0))
-        ttk.Button(top, text="Ván đã lưu", command=self._open_saved_games).pack(side="left", padx=(8, 0))
+        ttk.Button(top, text="Ván mới", command=self._new_game,
+                   style="Accent.TButton").pack(side="left")
+        ttk.Button(top, text="Mở PGN", command=self._open_pgn,
+                   style="Accent.TButton").pack(side="left", padx=(8, 0))
+        ttk.Button(top, text="Dán PGN", command=self._paste_pgn,
+                   style="Accent.TButton").pack(side="left", padx=(8, 0))
+        ttk.Button(top, text="Ván đã lưu", command=self._open_saved_games,
+                   style="Accent.TButton").pack(side="left", padx=(8, 0))
         ttk.Button(top, text="Thư viện khai cuộc", command=lambda: show_opening_school(
             self.root, GAMES_DIR.parent, Path(__file__).resolve().parent / "pieces"),
             style="Accent.TButton").pack(side="left", padx=(8, 0))
@@ -740,6 +745,8 @@ class ChessReviewApp:
         self.bar = tk.Canvas(board_row, width=40, height=BOARD_SIZE, highlightthickness=0,
                              bg="#38352f")
         self.bar.pack(side="left", anchor="n", padx=(0, 8))
+        self.bar.bind("<Enter>", lambda _event: self._set_bar_hover(True))
+        self.bar.bind("<Leave>", lambda _event: self._set_bar_hover(False))
         self.board_canvas = tk.Canvas(board_row, width=BOARD_SIZE, height=BOARD_SIZE,
                                       highlightthickness=0)
         self.board_canvas.pack(side="left", anchor="n")
@@ -3195,6 +3202,24 @@ class ChessReviewApp:
         if self.bar_job is None:
             self._animate_bar()
 
+    def _set_bar_hover(self, hovered: bool) -> None:
+        self.bar_hovered = hovered
+        if hovered:
+            self._draw_bar_hover_label()
+        else:
+            self.bar.delete("hover_score")
+
+    def _draw_bar_hover_label(self) -> None:
+        self.bar.delete("hover_score")
+        if not self.bar_hovered:
+            return
+        score = self.bar_last_score
+        shown = score_text(-score if self.flipped else score) if score is not None else "—"
+        self.bar.create_rectangle(1, BOARD_SIZE // 2 - 16, 39, BOARD_SIZE // 2 + 16,
+                                  fill="#24221f", outline="#d5a36b", tags="hover_score")
+        self.bar.create_text(20, BOARD_SIZE // 2, text=shown, fill="#ffffff",
+                             font=("Segoe UI", 9, "bold"), tags="hover_score")
+
     def _animate_bar(self) -> None:
         self.bar_job = None
         remaining = self.bar_target_share - self.bar_display_share
@@ -3210,6 +3235,7 @@ class ChessReviewApp:
                                   fill=top_color, outline="")
         self.bar.create_rectangle(0, BOARD_SIZE - bottom_height, 40, BOARD_SIZE,
                                   fill=bottom_color, outline="")
+        self._draw_bar_hover_label()
         if self.bar_display_share != self.bar_target_share:
             self.bar_job = self.root.after(16, self._animate_bar)
 
