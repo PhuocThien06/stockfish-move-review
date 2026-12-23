@@ -17,8 +17,8 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
                         open_game=None, engine_path: str = "") -> None:
     popup = tk.Toplevel(root)
     popup.title(f"Thống kê cá nhân · {username}")
-    popup.geometry("880x740")
-    popup.minsize(620, 480)
+    popup.geometry("1060x760")
+    popup.minsize(720, 520)
     popup.configure(bg="#302e2b")
     events: queue.Queue = queue.Queue()
     cancel = threading.Event()
@@ -41,14 +41,39 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
                                 style="Accent.TButton")
     analyze_button.pack(side="left")
     ttk.Label(popup, textvariable=status, padding=(16, 4)).pack(anchor="w")
-    report = tk.Text(popup, wrap="word", bg="#262421", fg="#f3f1ed",
-                     insertbackground="#f3f1ed", selectbackground="#745a40",
-                     font=("Segoe UI", 11), borderwidth=0, padx=20, pady=16)
-    report.pack(fill="both", expand=True, padx=16, pady=(4, 16))
-    report.tag_configure("title", foreground="#d5a36b", font=("Segoe UI", 13, "bold"), spacing1=14)
-    report.tag_configure("muted", foreground="#bab7b1")
-    report.tag_configure("good", foreground="#9cc36a")
-    report.configure(state="disabled")
+    palette = {"page": "#302e2b", "card": "#252421", "text": "#f4eee4",
+               "muted": "#b7ada1", "accent": "#e0a15e", "green": "#a9ce79"}
+    style = ttk.Style(popup)
+    style.configure("Stats.TNotebook", background=palette["page"], borderwidth=0)
+    style.configure("Stats.TNotebook.Tab", background="#3c3832", foreground=palette["text"],
+                    padding=(18, 10), font=("Segoe UI Semibold", 10))
+    style.map("Stats.TNotebook.Tab",
+              background=[("selected", palette["accent"]), ("active", "#514233")],
+              foreground=[("selected", "#211c16")])
+    tabs = ttk.Notebook(popup, style="Stats.TNotebook")
+    tabs.pack(fill="both", expand=True, padx=16, pady=(8, 16))
+    reports = {}
+    for name in ("Tổng quan", "Khai cuộc", "Phân tích", "Khoảnh khắc"):
+        panel = tk.Frame(tabs, bg=palette["page"], padx=4, pady=4)
+        tabs.add(panel, text=f"  {name}  ")
+        report = tk.Text(panel, wrap="word", bg=palette["card"], fg=palette["text"],
+                         insertbackground=palette["text"], selectbackground="#755538",
+                         font=("Segoe UI", 11), borderwidth=0, padx=24, pady=18,
+                         spacing2=4)
+        scrollbar = ttk.Scrollbar(panel, command=report.yview)
+        report.configure(yscrollcommand=scrollbar.set)
+        report.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        report.tag_configure("title", foreground=palette["accent"],
+                             font=("Segoe UI Semibold", 14), spacing1=18, spacing3=7)
+        report.tag_configure("hero", foreground=palette["text"],
+                             font=("Segoe UI Semibold", 18), spacing1=8, spacing3=8)
+        report.tag_configure("muted", foreground=palette["muted"])
+        report.tag_configure("good", foreground=palette["green"])
+        report.tag_configure("link", foreground=palette["accent"], underline=True)
+        report.configure(state="disabled")
+        reports[name] = report
+    active_report = reports["Tổng quan"]
     def grouped(records: list[dict], key: str) -> dict:
         groups = defaultdict(Counter)
         for item in records:
@@ -56,17 +81,20 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
         return {name: dict(counts) for name, counts in groups.items()}
 
     def line(content: str, tag: str | None = None) -> None:
-        report.insert("end", content + "\n", tag)
+        active_report.insert("end", content + "\n", tag)
 
     def render(data: dict) -> None:
-        report.configure(state="normal")
-        report.delete("1.0", "end")
+        nonlocal active_report
+        for pane in reports.values():
+            pane.configure(state="normal")
+            pane.delete("1.0", "end")
+        active_report = reports["Tổng quan"]
         control = control_var.get()
         selected = [item for item in data["records"]
                     if control == "Tất cả" or item["control"] == control]
         total = dict(Counter(item["outcome"] for item in selected))
         count = sum(total.values())
-        line(f"TỔNG QUAN · {control} · {count} ván", "title")
+        line(f"{count} ván · {control}", "hero")
         line(f"{total.get('Thắng', 0)} thắng  ·  {total.get('Hòa', 0)} hòa  ·  {total.get('Thua', 0)} thua")
         line(f"Điểm đạt được: {score_percent(total):.1f}%  ·  Trung bình {data['average_moves']:.1f} lượt/ván", "good")
         line(f"Nguồn: {data['files']} PGN lịch sử đã lưu; {data['failed']} tệp không đọc được.", "muted")
@@ -106,7 +134,7 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
             if len(ordered) > limit:
                 line(f"Còn {len(ordered) - limit} mục khác.", "muted")
 
-        section("THEO MÀU QUÂN", grouped(selected, "side"))
+        section("THÀNH TÍCH THEO MÀU QUÂN", grouped(selected, "side"))
         section("THEO NHỊP CỜ", grouped(selected, "control"))
         line("ELO VÀ ĐỐI THỦ THEO NHỊP CỜ", "title")
         for control_name, values in data.get("ratings", {}).items():
@@ -115,6 +143,9 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
             opponent = data.get("opponent_ratings", {}).get(control_name, "—")
             line(f"{control_name}: Elo gần nhất {values['latest']} · đỉnh {values['peak']} · "
                  f"Elo đối thủ trung bình {opponent}")
+        active_report = reports["Khai cuộc"]
+        line("Thư viện khai cuộc của bạn", "hero")
+        line("Bấm tên biến để xem các ván đã chơi. Điểm là kết quả ván, không phải đánh giá engine.", "muted")
         openings = grouped(selected, "family")
         variations_group = grouped(selected, "opening")
         section("KHAI CUỘC CHƠI NHIỀU NHẤT", openings)
@@ -134,27 +165,42 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
             n = sum(values.values())
             family = next((record["family"] for record in selected
                            if record["opening"] == name), name)
-            depth_samples = [item["book_moves"] for item in selected if item["family"] == family]
+            depth_samples = [item["book_moves"] for item in selected if item["opening"] == name]
             depth = sum(depth_samples) / len(depth_samples) if depth_samples else 0
             tag = f"variation_{index}"
             line(f"{name} · {n} ván · {score_percent(values):.1f}% điểm "
                  f"· {depth:.1f} nước của bạn trong kho khai cuộc", tag)
-            report.tag_configure(tag, foreground="#d5a36b", underline=True)
-            report.tag_bind(tag, "<Button-1>",
+            active_report.tag_configure(tag, foreground=palette["accent"], underline=True)
+            active_report.tag_bind(tag, "<Button-1>",
                             lambda _event, selected_name=name: show_games(data, selected_name))
+        active_report = reports["Tổng quan"]
         section("THEO THÁNG", grouped(selected, "date"), limit=36)
+        active_report = reports["Khoảnh khắc"]
+        line("Những ván đáng xem lại", "hero")
         line("BRILLIANT ĐÃ ĐÁNH DẤU TRONG PGN", "title")
         brilliant_games = [item for item in selected if item["brilliant"]]
         line(f"{sum(game['brilliant'] for game in brilliant_games)} nước trong "
              f"{len(brilliant_games)} ván có ký hiệu !!.")
         if brilliant_games:
             line("Bấm để mở danh sách ván có Brilliant được đánh dấu", "brilliant_link")
-            report.tag_configure("brilliant_link", foreground="#d5a36b", underline=True)
-            report.tag_bind("brilliant_link", "<Button-1>",
+            active_report.tag_configure("brilliant_link", foreground=palette["accent"], underline=True)
+            active_report.tag_bind("brilliant_link", "<Button-1>",
                             lambda _event: show_games(data, brilliant_only=True))
         line("Con số chỉ gồm các nước mà PGN nguồn đã gắn ký hiệu; "
              "chưa phải kết quả rà soát mọi nước bằng Stockfish.", "muted")
         engine_data = collect_engine_stats(history_dir(data_dir, username), username, control)
+        active_report = reports["Khoảnh khắc"]
+        found_brilliant = engine_data["brilliant_moves"]
+        line("BRILLIANT DO STOCKFISH ƯỚC LƯỢNG", "title")
+        line(f"{len(found_brilliant)} nước trong {engine_data['games']} ván đã phân tích.")
+        for index, move in enumerate(found_brilliant[:40]):
+            tag = f"engine_brilliant_{index}"
+            line(f"{move['game_file']} · nước {move['ply']} {move['san']}", tag)
+            active_report.tag_configure(tag, foreground=palette["accent"], underline=True)
+            active_report.tag_bind(tag, "<Button-1>",
+                                   lambda _event, item=move: open_critical(item))
+        active_report = reports["Phân tích"]
+        line("Điểm mạnh và điểm cần luyện", "hero")
         line("PHÂN TÍCH BẰNG STOCKFISH · MẪU ĐÃ XỬ LÝ", "title")
         line(f"{engine_data['games']}/{count} ván · {engine_data['moves']} nước của bạn đã phân tích.")
         for phase in ("Khai cuộc", "Nước bắt/chiếu", "Trung cuộc khác", "Tàn cuộc"):
@@ -162,11 +208,49 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
             if values:
                 line(f"{phase}: {values['accuracy']:.1f}/100 · {values['count']} nước · "
                      f"{values['errors']} nước kém hiệu quả")
+                if values.get("error_types"):
+                    labels = {"inaccuracy": "Inaccuracy", "mistake": "Mistake",
+                              "miss": "Miss", "blunder": "Blunder"}
+                    line("   " + "  ·  ".join(f"{labels[key]} {value}" for key, value in
+                                            values["error_types"].items()), "muted")
+        line("SO VỚI ĐỐI THỦ GẦN MỨC ELO", "title")
+        line(f"Mẫu: {engine_data['peer_games']} ván · {engine_data['peer_moves']} nước đối thủ "
+             "có Elo cách bạn tối đa 150 điểm.", "muted")
+        for phase in ("Khai cuộc", "Nước bắt/chiếu", "Trung cuộc khác", "Tàn cuộc"):
+            own = engine_data["phases"].get(phase)
+            peer = engine_data["peer_phases"].get(phase)
+            if own and peer:
+                delta = own["accuracy"] - peer["accuracy"]
+                line(f"{phase}: bạn {own['accuracy']:.1f} · đối thủ {peer['accuracy']:.1f} "
+                     f"· chênh {delta:+.1f} ({own['count']}/{peer['count']} nước)",
+                     "good" if delta >= 0 else None)
+        if not engine_data["peer_moves"]:
+            line("Chưa đủ dữ liệu đối thủ cùng Elo. Phân tích thêm ván để có đối chiếu.", "muted")
         line("Nhóm ‘Nước bắt/chiếu’ là phép đo gần đúng cho chiến thuật; "
              "‘Trung cuộc khác’ cho chiến lược. Chỉ số tăng độ tin cậy khi phân tích thêm ván.", "muted")
-        line("Lưu ý: chỉ các ván đã kết thúc công khai của tài khoản này được tính. "
-             "Các nhóm chiến thuật, chiến lược và tàn cuộc cần phân tích riêng bằng engine.", "muted")
-        report.configure(state="disabled")
+        active_report = reports["Khoảnh khắc"]
+        critical = engine_data["critical_moves"]
+        line("NƯỚC ĐI CẦN ÔN · BẤM ĐỂ MỞ VÁN", "title")
+        line(f"{len(critical)} nước Inaccuracy, Mistake, Miss hoặc Blunder trong mẫu đã phân tích.")
+        for issue, amount in Counter(item.get("issue") or "Khác" for item in critical).most_common():
+            line(f"{issue}: {amount} nước")
+        for index, move in enumerate(critical[:80]):
+            tag = f"critical_{index}"
+            line(f"{move['game_file']} · nước {move['ply']} {move['san']} · "
+                 f"{move['category'].title()} · {move.get('issue') or move['phase']}", tag)
+            active_report.tag_configure(tag, foreground=palette["accent"], underline=True)
+            active_report.tag_bind(tag, "<Button-1>",
+                                   lambda _event, item=move: open_critical(item))
+        if len(critical) > 80:
+            line(f"Hiển thị 80/{len(critical)} nước; lọc theo nhịp cờ để thu hẹp.", "muted")
+        for pane in reports.values():
+            pane.configure(state="disabled")
+
+    def open_critical(item: dict) -> None:
+        if open_game is None:
+            return
+        path = history_dir(data_dir, username) / item["game_file"]
+        open_game(path, item["ply"])
 
     def show_games(data: dict, opening: str | None = None,
                    brilliant_only: bool = False) -> None:

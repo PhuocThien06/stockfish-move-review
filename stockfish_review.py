@@ -1901,7 +1901,7 @@ class ChessReviewApp:
             return
         self._load_pgn_games(games, stored)
 
-    def _open_history_game(self, path: Path) -> None:
+    def _open_history_game(self, path: Path, ply: int = 0) -> None:
         try:
             games = self._parse_pgn(path.read_text(encoding="utf-8-sig"))
         except (OSError, UnicodeError, ValueError) as exc:
@@ -1909,6 +1909,9 @@ class ChessReviewApp:
             return
         self.user_acted = True
         self._load_pgn_games(games, path)
+        if ply:
+            self._start_step_review()
+            self._go_to(ply)
 
     @staticmethod
     def _parse_pgn(content: str) -> list[chess.pgn.Game]:

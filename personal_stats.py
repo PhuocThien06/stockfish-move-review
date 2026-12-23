@@ -17,7 +17,7 @@ import chess.polyglot
 from chesscom_import import API_ROOT, _get_json
 from analysis_core import BOOK_POSITIONS, assess_move, configure_engine, open_engine
 
-ANALYSIS_VERSION = 1
+ANALYSIS_VERSION = 3
 
 
 def history_dir(data_dir: Path, username: str) -> Path:
@@ -237,7 +237,9 @@ def collect_engine_stats(directory: Path, username: str, control: str = "Tất c
     """Summarize cached Stockfish reviews; coverage is always reported."""
     cache_dir = directory / "engine_stats"
     rows = []
+    peers = []
     analyzed_games = 0
+    peer_games = 0
     for path in directory.glob("*.pgn"):
         cache = cache_dir / (path.stem + ".json")
         try:
@@ -251,15 +253,41 @@ def collect_engine_stats(directory: Path, username: str, control: str = "Tất c
         if control != "Tất cả" and payload.get("control") != control:
             continue
         analyzed_games += 1
-        rows.extend(payload.get("rows", []))
+        game_rows = payload.get("rows", [])
+        rows.extend({**row, "game_file": path.name} for row in game_rows
+                    if row.get("role") == "self")
+        close_peers = [row for row in game_rows if row.get("role") == "opponent"
+                       and isinstance(row.get("rating"), int)
+                       and isinstance(row.get("reference_rating"), int)
+                       and abs(row["rating"] - row["reference_rating"]) <= 150]
+        if close_peers:
+            peer_games += 1
+            peers.extend(close_peers)
     groups = defaultdict(list)
     for row in rows:
         groups[row["phase"]].append(row)
-    return {"games": analyzed_games, "moves": len(rows), "phases": {
+    peer_groups = defaultdict(list)
+    for row in peers:
+        peer_groups[row["phase"]].append(row)
+    critical = [row for row in rows if row["category"] in
+                ("inaccuracy", "mistake", "miss", "blunder")]
+    brilliant = [row for row in rows if row["category"] == "brilliant"]
+    return {"games": analyzed_games, "moves": len(rows),
+            "brilliant_moves": brilliant,
+            "peer_games": peer_games, "peer_moves": len(peers),
+            "peer_phases": {phase: {"count": len(sample),
+                                    "accuracy": round(sum(item["accuracy"] for item in sample)
+                                                      / len(sample), 1)}
+                            for phase, sample in peer_groups.items()},
+            "critical_moves": critical,
+            "phases": {
         phase: {"count": len(sample),
                 "accuracy": round(sum(item["accuracy"] for item in sample) / len(sample), 1),
                 "errors": sum(item["category"] in ("inaccuracy", "mistake", "miss", "blunder")
-                              for item in sample)}
+                              for item in sample),
+                "error_types": dict(Counter(item["category"] for item in sample
+                                            if item["category"] in
+                                            ("inaccuracy", "mistake", "miss", "blunder")))}
         for phase, sample in groups.items()}}
 
 
@@ -283,6 +311,10 @@ def analyze_history_batch(directory: Path, username: str, engine_path: str,
                 pass
         selected.append(path)
     completed = 0
+    if not selected:
+        summary = collect_engine_stats(directory, username, control)
+        summary["new_games"] = 0
+        return summary
     engine = open_engine(engine_path)
     configure_engine(engine, False)
     try:
@@ -304,18 +336,44 @@ def analyze_history_batch(directory: Path, username: str, engine_path: str,
             if control != "Tất cả" and game_control != control:
                 continue
             color = chess.WHITE if white == username.casefold() else chess.BLACK
+            try:
+                own_rating = int(game.headers.get("WhiteElo" if color else "BlackElo", ""))
+                opponent_rating = int(game.headers.get("BlackElo" if color else "WhiteElo", ""))
+            except ValueError:
+                own_rating = opponent_rating = None
             board = game.board()
             rows = []
             for move in game.mainline_moves():
                 if cancel is not None and cancel.is_set():
                     break
-                if board.turn == color:
-                    result = assess_move(engine, board, move, seconds, recheck_severe=True)
-                    rows.append({"phase": _analysis_phase(board, move),
-                                 "accuracy": result["accuracy"],
-                                 "category": result["category"]})
-                    if progress is not None and len(rows) % 10 == 0:
-                        progress(completed, max_games, len(rows))
+                own_move = board.turn == color
+                san = board.san(move)
+                ply = board.ply() + 1
+                result = assess_move(engine, board, move, seconds, recheck_severe=True)
+                issue = None
+                if result["category"] in ("inaccuracy", "mistake", "miss", "blunder"):
+                    best = result.get("best_pv", [])
+                    if (result.get("best_mate") is not None
+                            and result["best_mate"] > 0
+                            and not (result.get("played_mate") is not None
+                                     and result["played_mate"] > 0)):
+                        issue = "Bỏ lỡ đường chiếu hết"
+                    elif best and (board.is_capture(best[0]) or board.gives_check(best[0])):
+                        issue = "Bỏ lỡ nước bắt/chiếu"
+                    elif board.is_capture(move) or board.gives_check(move):
+                        issue = "Đòn bắt/chiếu cần xem lại"
+                    else:
+                        issue = "Nước vị trí cần xem lại"
+                rows.append({"phase": _analysis_phase(board, move),
+                             "accuracy": result["accuracy"],
+                             "category": result["category"],
+                             "issue": issue,
+                             "san": san, "ply": ply,
+                             "role": "self" if own_move else "opponent",
+                             "rating": own_rating if own_move else opponent_rating,
+                             "reference_rating": own_rating})
+                if progress is not None and len(rows) % 10 == 0:
+                    progress(completed, max_games, len(rows))
                 board.push(move)
             if cancel is not None and cancel.is_set():
                 break

@@ -288,6 +288,8 @@ def classify_move(
         "white_ep": expected_points(played_info, chess.WHITE),
         "best_prior": board.san(best_pv[0]) if best_pv else "",
         "mate": best_score.is_mate() or played_score.is_mate(),
+        "best_mate": best_score.mate(),
+        "played_mate": played_score.mate(),
         "best_pv": best_pv[:8],
         "played_pv": played_pv[:8],
         "best_ep": best_ep,

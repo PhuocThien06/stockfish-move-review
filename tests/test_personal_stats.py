@@ -75,7 +75,10 @@ class PersonalStatsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = history_dir(Path(temp), "Tester")
             directory.mkdir(parents=True)
-            (directory / "one.pgn").write_text(PGN, encoding="utf-8")
+            (directory / "one.pgn").write_text(
+                PGN.replace('[Opening "Italian Game"]',
+                            '[Opening "Italian Game"]\n[WhiteElo "1600"]\n[BlackElo "1640"]'),
+                encoding="utf-8")
             class FakeEngine:
                 def quit(self):
                     pass
@@ -87,8 +90,10 @@ class PersonalStatsTests(unittest.TestCase):
                 second = analyze_history_batch(directory, "Tester", "stockfish", max_games=1)
             self.assertEqual(first["new_games"], 1)
             self.assertEqual(second["new_games"], 0)
-            self.assertEqual(assess.call_count, 3)
-            self.assertEqual(collect_engine_stats(directory, "Tester")["phases"]["Khai cuộc"]["count"], 3)
+            self.assertEqual(assess.call_count, 6)
+            summary = collect_engine_stats(directory, "Tester")
+            self.assertEqual(summary["phases"]["Khai cuộc"]["count"], 3)
+            self.assertEqual(summary["peer_phases"]["Khai cuộc"]["count"], 3)
 
 
 if __name__ == "__main__":
