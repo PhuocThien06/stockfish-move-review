@@ -11,7 +11,7 @@ from analysis_core import LABELS
 SYMBOLS = {
     "brilliant": "!!", "great": "!", "best": "★",
     "excellent": "thumb", "good": "check", "book": "book",
-    "forced": "arrow", "inaccuracy": "?!", "mistake": "?",
+    "forced": "arrow", "tricky": "!?", "inaccuracy": "?!", "mistake": "?",
     "miss": "cross", "blunder": "??",
 }
 

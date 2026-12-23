@@ -3,7 +3,8 @@ import unittest
 import chess
 import chess.engine
 
-from analysis_core import available_material_offer, classify_move, material_offer
+from analysis_core import (_assess_move_once, available_material_offer,
+                           classify_move, material_offer)
 from coach import explain_move
 
 
@@ -13,6 +14,59 @@ def info(pv, cp=0):
 
 
 class SacrificeGradingTests(unittest.TestCase):
+    def test_underpromotion_that_avoids_weak_queen_promotion_is_brilliant(self):
+        board = chess.Board("8/pp3P1k/4q2p/5p2/8/6PP/5P1K/8 w - - 0 38")
+        knight = board.parse_san("f8=N+")
+        queen = chess.Move.from_uci("f7f8q")
+        class FakeEngine:
+            def analyse(self, _board, _limit, *, multipv=None, root_moves=None, **_kwargs):
+                if root_moves:
+                    return info([queen], 0)
+                return [info([knight], 382), info([queen], 0)]
+        assessment = _assess_move_once(FakeEngine(), board, knight, 0.5)
+        self.assertEqual(assessment["category"], "brilliant")
+        self.assertTrue(assessment["underpromotion"])
+        self.assertIn("phong cấp thành mã", explain_move(board, knight, assessment))
+
+    def test_tricky_requires_tactical_threat_and_hard_reply(self):
+        board = chess.Board("4k3/2r3q1/8/8/3N4/8/8/4K3 w - - 0 1")
+        move = board.parse_san("Ne6")  # Forks queen and rook.
+        best = board.parse_san("Nf5")
+        best_info = info([best], 0)
+        played_info = info([move], -50)
+        hard = classify_move(board, move, best_info, played_info, None,
+                             tricky_reply_gap=0.20)
+        easy = classify_move(board, move, best_info, played_info, None,
+                             tricky_reply_gap=0.03)
+        self.assertEqual(hard["category"], "tricky")
+        self.assertEqual(hard["base_category"], "good")
+        self.assertEqual(easy["category"], "good")
+        self.assertIn("hai quân", explain_move(board, move, hard))
+
+    def test_engine_checks_reply_difficulty_before_tricky(self):
+        board = chess.Board("4k3/2r3q1/8/8/3N4/8/8/4K3 w - - 0 1")
+        move = board.parse_san("Ne6")
+        best = board.parse_san("Nf5")
+        class FakeEngine:
+            def analyse(self, position, _limit, *, multipv=None, **_kwargs):
+                if position.turn == chess.BLACK:
+                    replies = list(position.legal_moves)
+                    return [info([replies[0]], -50), info([replies[1]], 150)]
+                return [info([best], 0), info([move], -50)]
+        assessment = _assess_move_once(FakeEngine(), board, move, 0.5)
+        self.assertEqual(assessment["category"], "tricky")
+
+    def test_tricky_does_not_replace_blunder_or_best(self):
+        board = chess.Board("4k3/2r3q1/8/8/3N4/8/8/4K3 w - - 0 1")
+        move = board.parse_san("Ne6")
+        best = board.parse_san("Nf5")
+        blunder = classify_move(board, move, info([best], 500),
+                                info([move], -500), None, tricky_reply_gap=0.5)
+        exact_best = classify_move(board, move, info([move]),
+                                   info([move]), None, tricky_reply_gap=0.5)
+        self.assertNotEqual(blunder["category"], "tricky")
+        self.assertEqual(exact_best["category"], "best")
+
     def test_coach_names_rook_pressure_on_queen(self):
         board = chess.Board("r4q1k/1p4bp/p1n1Qpp1/5n2/3p4/P2P1N2/BPPB1PPP/R5K1 b - - 0 20")
         move = board.parse_san("Re8")

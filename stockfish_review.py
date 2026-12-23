@@ -56,9 +56,11 @@ PIECES = {
 COACH_MOODS = {
     "brilliant": "celebrating", "great": "celebrating",
     "best": "celebrating", "excellent": "celebrating",
-    "inaccuracy": "thinking", "miss": "angry",
+    "tricky": "thinking", "inaccuracy": "thinking", "miss": "angry",
     "mistake": "angry", "blunder": "angry",
 }
+PGN_GRADE_NAGS = {1: "Great Move", 2: "Mistake", 3: "Brilliant",
+                  4: "Blunder", 5: "Tricky (!?)", 6: "Inaccuracy"}
 APP_HOME = app_home()
 GAMES_DIR = APP_HOME / "data" / "games"
 REPORTS_DIR = APP_HOME / "data" / "reports"
@@ -163,7 +165,7 @@ def format_stats(stats: dict) -> str:
     average = sum(row["loss"] for row in rows) / len(rows)
     average_ep = sum(row["ep_loss"] for row in rows) / len(rows)
     good = sum(counts[name] for name in (
-        "brilliant", "great", "best", "excellent", "good", "book", "forced"
+        "brilliant", "great", "best", "excellent", "good", "book", "forced", "tricky"
     ))
     lines = [
         f"THỐNG KÊ NÂNG CAO — {stats['player']}",
@@ -533,6 +535,7 @@ class ChessReviewApp:
         self.manual_save_path: Path | None = None
         self.manual_branch_source: Path | None = None
         self.moves: list[chess.Move] = []
+        self.reference_labels: dict[int, str] = {}
         self.positions: list[chess.Board] = [chess.Board()]
         self.ply = 0
         self.engine_var = tk.StringVar(value=str(APP_HOME / "engine" / "stockfish.exe"))
@@ -714,7 +717,8 @@ class ChessReviewApp:
             self.root, GAMES_DIR.parent, Path(__file__).resolve().parent / "pieces"),
             style="Accent.TButton").pack(side="left", padx=(8, 0))
         ttk.Button(top, text="Thống kê cá nhân", command=lambda: show_personal_stats(
-            self.root, GAMES_DIR.parent, self.username_var.get().strip()),
+            self.root, GAMES_DIR.parent, self.username_var.get().strip(),
+            self._open_history_game, self.engine_var.get()),
             style="Accent.TButton").pack(side="left", padx=(8, 0))
 
         live_row = ttk.Frame(self.root, padding=(18, 8, 18, 9))
@@ -1897,6 +1901,15 @@ class ChessReviewApp:
             return
         self._load_pgn_games(games, stored)
 
+    def _open_history_game(self, path: Path) -> None:
+        try:
+            games = self._parse_pgn(path.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeError, ValueError) as exc:
+            messagebox.showerror("Không mở được ván lịch sử", str(exc))
+            return
+        self.user_acted = True
+        self._load_pgn_games(games, path)
+
     @staticmethod
     def _parse_pgn(content: str) -> list[chess.pgn.Game]:
         games = []
@@ -2001,6 +2014,11 @@ class ChessReviewApp:
         self._reset_analysis_cache(reset_bar=True)
         self._clear_annotations()
         self.moves = list(game.mainline_moves())
+        self.reference_labels = {
+            node.ply(): PGN_GRADE_NAGS[nag]
+            for node in game.mainline() for nag in sorted(node.nags)
+            if nag in PGN_GRADE_NAGS
+        }
         player = self.username_var.get().strip().casefold()
         white = game.headers.get("White", "").strip().casefold()
         black = game.headers.get("Black", "").strip().casefold()
@@ -2029,6 +2047,7 @@ class ChessReviewApp:
 
     def _new_game(self) -> None:
         self._stop_live_capture()
+        self.reference_labels = {}
         self.overview_cancel.set()
         self.overview_engine.interrupt()
         self.overview_generation += 1
@@ -2913,12 +2932,13 @@ class ChessReviewApp:
         if neutral:
             self.coach_overview_label.configure(image=neutral["overview"])
         if self.review_stage == "step" and self.ply and category in (
-            "brilliant", "great", "inaccuracy", "miss", "mistake", "blunder"
+            "brilliant", "great", "tricky", "inaccuracy", "miss", "mistake", "blunder"
         ):
             san = self.positions[self.ply - 1].san(self.moves[self.ply - 1])
             reactions = {
                 "brilliant": "Tuyệt vời! Hỏi mình để xem nước thí quân tạo ra điều gì.",
                 "great": "Hay lắm! Cùng xem vì sao nước này quan trọng.",
+                "tricky": "Nước này đặt ra câu hỏi khó cho đối phương. Cùng xem cách đáp chính xác.",
                 "inaccuracy": "Khoan đã, có thể còn cách chính xác hơn.",
                 "miss": "Ôi, bạn vừa bỏ qua một cơ hội lớn. Cùng xem lại.",
                 "mistake": "Nước này làm thế cờ xấu đi. Mình sẽ chỉ ra chỗ khó.",
@@ -2966,7 +2986,10 @@ class ChessReviewApp:
             self.grade_var.set(LABELS[code][0] + suffix)
             self.grade_label.configure(foreground=text_color(code))
             self._set_grade_badge(code)
-            self.detail_var.set(f"Mất {overview['ep_loss'] * 100:.1f}% điểm kỳ vọng")
+            detail = f"Mất {overview['ep_loss'] * 100:.1f}% điểm kỳ vọng"
+            if self.original_review_state is None and self.ply in self.reference_labels:
+                detail += f" · PGN gốc: {self.reference_labels[self.ply]}"
+            self.detail_var.set(detail)
             self._set_coach_mood(code)
         else:
             self.grade_var.set("Đang phân tích…" if self.ply else "Vị trí ban đầu")
@@ -3348,7 +3371,10 @@ class ChessReviewApp:
         self.grade_label.configure(foreground=text_color(category) if category in LABELS else color)
         self._set_grade_badge(category)
         self._set_coach_mood(category)
-        self.detail_var.set(result["detail"])
+        detail = result["detail"]
+        if self.original_review_state is None and self.ply in self.reference_labels:
+            detail += f" · PGN gốc: {self.reference_labels[self.ply]}"
+        self.detail_var.set(detail)
         self._draw_bar(result["score"], result["white_ep"])
         self._render_board()
         if self.full:

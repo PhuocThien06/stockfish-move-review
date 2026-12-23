@@ -107,7 +107,16 @@ def explain_move(board: chess.Board, move: chess.Move, assessment: dict, questio
     elif assessment["category"] == "forced":
         parts.append(f"Trước {san}, bạn chỉ có một nước hợp lệ. Vì thế nhãn là Forced Move.")
     elif assessment["category"] == "brilliant":
-        if offer and offer["net_material_loss"] >= 1:
+        if assessment.get("underpromotion"):
+            queen_ep = assessment.get("queen_promotion_ep", 0)
+            parts.append(
+                f"Bạn chủ động phong cấp thành {PIECE_NAMES[move.promotion]} thay vì hậu. "
+                f"Nếu phong hậu, máy chỉ ước tính khoảng {queen_ep * 100:.1f}% điểm kỳ vọng; "
+                f"nước {san} giữ khoảng {played_ep * 100:.1f}%. "
+                "Hãy xem nước chiếu hoặc đe dọa ngay sau phong cấp: giá trị của nhịp đi "
+                "này lớn hơn việc lấy quân mạnh nhất."
+            )
+        elif offer and offer["net_material_loss"] >= 1:
             piece_name = PIECE_NAMES[offer["piece_type"]]
             parts.append(
                 f"Đối phương có thể chơi {offer['reply_san']} để bắt {piece_name}. "
@@ -140,6 +149,20 @@ def explain_move(board: chess.Board, move: chess.Move, assessment: dict, questio
             )
     elif assessment["category"] == "great":
         parts.append(f"{san} giữ được lựa chọn mạnh trong thế cờ này; phương án đứng sau mà máy xét kém hơn rõ rệt.")
+    elif assessment["category"] == "tricky":
+        reason = assessment.get("tricky_reason") or "đe dọa chiến thuật"
+        gap = assessment.get("tricky_reply_gap")
+        parts.append(
+            f"{san} tạo {reason}. Nước này vốn thuộc nhóm "
+            f"{LABELS.get(assessment.get('base_category'), ('Good',))[0]}, "
+            "nhưng đối phương phải tìm cách đáp chính xác; đây không phải nước tối ưu của máy."
+        )
+        if gap is not None:
+            parts.append(
+                f"Trong hai cách đáp đầu máy xét, cách đứng sau cho bạn nhiều hơn "
+                f"{gap * 100:.1f} điểm phần trăm điểm kỳ vọng. "
+                "Đó là dấu hiệu nước đi khó chống đỡ, không phải bảo đảm đối thủ sẽ mắc lỗi."
+            )
     elif assessment["category"] == "miss":
         parts.append(f"Máy tìm thấy cơ hội lớn hơn với {assessment['best_prior']}; {san} bỏ qua cơ hội đó.")
     if offer and offer["net_material_loss"] <= 0:

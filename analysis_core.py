@@ -22,6 +22,7 @@ LABELS = {
     "good": ("Good", "#94bc65"),
     "book": ("Book Move", "#95612e"),
     "forced": ("Forced Move", "#47657a"),
+    "tricky": ("Tricky Move", "#803df2"),
     "inaccuracy": ("Inaccuracy", "#f4b710"),
     "mistake": ("Mistake", "#f28c16"),
     "miss": ("Miss", "#e74838"),
@@ -181,9 +182,36 @@ def available_material_offer(board: chess.Board, move: chess.Move) -> dict | Non
             "net_material_loss": loss}
 
 
+def _tricky_motif(board: chess.Board, move: chess.Move) -> str | None:
+    """Find a concrete threat, not just a surprising-looking move."""
+    piece = board.piece_at(move.from_square)
+    if piece is None or move not in board.legal_moves:
+        return None
+    if (board.move_stack and board.is_capture(move)
+            and board.peek().to_square == move.to_square):
+        return None  # A simple recapture is not a practical trap.
+    if (piece.piece_type != chess.PAWN and
+            chess.square_rank(move.to_square) * (1 if piece.color else -1)
+            < chess.square_rank(move.from_square) * (1 if piece.color else -1)):
+        return None  # Ordinary retreat.
+    if available_material_offer(board, move) is not None:
+        return "thí quân"
+    after = board.copy(stack=False)
+    after.push(move)
+    attacked = [after.piece_at(square) for square in after.attacks(move.to_square)]
+    targets = [target for target in attacked if target is not None
+               and target.color != piece.color and target.piece_type in
+               (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN)]
+    if len(targets) >= 2:
+        return "đe dọa bắt hai quân"
+    if after.is_check():
+        return "đòn chiếu buộc đáp"
+    return None
+
+
 def classify_move(
     board: chess.Board, move: chess.Move, best_info: dict, played_info: dict,
-    second_info: dict | None,
+    second_info: dict | None, *, tricky_reply_gap: float | None = None,
 ) -> dict:
     mover = board.turn
     best_ep = expected_points(best_info, mover)
@@ -238,8 +266,21 @@ def classify_move(
     else:
         category = "blunder"
 
+    tricky_reason = None
+    base_category = category
+    if category in ("good", "inaccuracy") and tricky_reply_gap is not None:
+        best_move = best_pv[0] if best_pv else None
+        motif = _tricky_motif(board, move) if best_move != move else None
+        if (motif is not None and tricky_reply_gap >= 0.12
+                and (best_move is None or _tricky_motif(board, best_move) != motif)):
+            category = "tricky"
+            tricky_reason = motif
+
     return {
         "category": category,
+        "base_category": base_category,
+        "tricky_reason": tricky_reason,
+        "tricky_reply_gap": tricky_reply_gap,
         "ep_loss": ep_loss,
         "cp_loss": cp_loss,
         "accuracy": accuracy,
@@ -292,10 +333,45 @@ def _assess_move_once(
             board, limit, root_moves=[move],
             info=chess.engine.INFO_SCORE | chess.engine.INFO_PV,
         )
-    return classify_move(
+    assessment = classify_move(
         board, move, best_lines[0], played_info,
         best_lines[1] if len(best_lines) > 1 else None,
     )
+    if (move.promotion in (chess.KNIGHT, chess.BISHOP, chess.ROOK)
+            and assessment["category"] in ("great", "best", "excellent", "good")
+            and assessment["ep_loss"] <= 0.02 and assessment["played_ep"] >= 0.30):
+        queen_move = chess.Move(move.from_square, move.to_square, promotion=chess.QUEEN)
+        if queen_move in board.legal_moves:
+            queen_info = engine.analyse(
+                board, chess.engine.Limit(time=min(1.0, max(0.25, seconds))),
+                root_moves=[queen_move],
+                info=chess.engine.INFO_SCORE | chess.engine.INFO_PV,
+            )
+            queen_ep = expected_points(queen_info, board.turn)
+            if assessment["played_ep"] - queen_ep >= 0.12:
+                assessment["category"] = "brilliant"
+                assessment["underpromotion"] = True
+                assessment["queen_promotion_ep"] = queen_ep
+    if assessment["category"] in ("good", "inaccuracy") and (
+            best_lines[0].get("pv", [None])[0] != move
+            and _tricky_motif(board, move) is not None):
+        after = board.copy(stack=False)
+        after.push(move)
+        reply_count = after.legal_moves.count()
+        if reply_count >= 2:
+            replies = engine.analyse(
+                after, chess.engine.Limit(time=min(0.4, max(0.1, seconds * 0.3))),
+                multipv=2, info=chess.engine.INFO_SCORE | chess.engine.INFO_PV,
+            )
+            if isinstance(replies, list) and len(replies) >= 2:
+                gap = max(0.0, expected_points(replies[1], board.turn)
+                          - expected_points(replies[0], board.turn))
+                assessment = classify_move(
+                    board, move, best_lines[0], played_info,
+                    best_lines[1] if len(best_lines) > 1 else None,
+                    tricky_reply_gap=gap,
+                )
+    return assessment
 
 
 def score_text(score: chess.engine.Score) -> str:

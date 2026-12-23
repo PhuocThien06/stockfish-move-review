@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import re
 import time
@@ -13,8 +12,12 @@ from pathlib import Path
 from urllib.parse import quote
 
 import chess.pgn
+import chess.polyglot
 
 from chesscom_import import API_ROOT, _get_json
+from analysis_core import BOOK_POSITIONS, assess_move, configure_engine, open_engine
+
+ANALYSIS_VERSION = 1
 
 
 def history_dir(data_dir: Path, username: str) -> Path:
@@ -103,7 +106,15 @@ def collect_stats(directory: Path, username: str, progress=None, cancel=None) ->
     by_side = defaultdict(Counter)
     by_control = defaultdict(Counter)
     by_opening = defaultdict(Counter)
+    by_variation = defaultdict(Counter)
     by_month = defaultdict(Counter)
+    ratings = defaultdict(list)
+    opponent_ratings = defaultdict(list)
+    records = []
+    brilliant_games = []
+    book_depths = defaultdict(list)
+    best_win = None
+    peak_rating = None
     plies = []
     failed = 0
     for index, path in enumerate(files, 1):
@@ -133,12 +144,57 @@ def collect_stats(directory: Path, username: str, progress=None, cancel=None) ->
         totals[outcome] += 1
         by_side[side][outcome] += 1
         by_control[_time_control(headers.get("TimeControl", ""))][outcome] += 1
-        opening = headers.get("Opening", "").strip() or headers.get("ECO", "").strip() or "Không rõ khai cuộc"
-        by_opening[opening][outcome] += 1
+        opening = headers.get("Opening", "").strip()
+        if not opening:
+            slug = headers.get("ECOUrl", "").rsplit("/", 1)[-1]
+            opening = re.sub(r"-\d.*$", "", slug).replace("-", " ").strip()
+        opening = opening or headers.get("ECO", "").strip() or "Không rõ khai cuộc"
+        family = opening.split(":", 1)[0]
+        if family == opening and " " in opening:
+            family = " ".join(opening.split()[:2])
+        by_opening[family][outcome] += 1
+        by_variation[opening][outcome] += 1
+        control = _time_control(headers.get("TimeControl", ""))
+        try:
+            own_rating = int(headers.get("WhiteElo" if side == "Trắng" else "BlackElo", ""))
+        except ValueError:
+            own_rating = None
+        try:
+            opponent_rating = int(headers.get("BlackElo" if side == "Trắng" else "WhiteElo", ""))
+        except ValueError:
+            opponent_rating = None
+        if own_rating is not None and own_rating > 0:
+            ratings[control].append(own_rating)
+            if peak_rating is None or own_rating > peak_rating:
+                peak_rating = own_rating
+        if opponent_rating is not None and opponent_rating > 0:
+            opponent_ratings[control].append(opponent_rating)
+            if outcome == "Thắng" and (best_win is None or opponent_rating > best_win[0]):
+                best_win = (opponent_rating, headers.get("Black" if side == "Trắng" else "White", ""), path.name)
         date = headers.get("UTCDate", headers.get("Date", ""))[:7].replace(".", "-")
         if re.fullmatch(r"\d{4}-\d{2}", date):
             by_month[date][outcome] += 1
-        plies.append(sum(1 for _ in game.mainline_moves()))
+        nodes = list(game.mainline())
+        plies.append(len(nodes))
+        book_moves = 0
+        if BOOK_POSITIONS and game.board().fen() == chess.STARTING_FEN:
+            board = game.board()
+            for node in nodes:
+                if board.turn == (side == "Trắng"):
+                    next_board = board.copy(stack=False)
+                    next_board.push(node.move)
+                    if chess.polyglot.zobrist_hash(next_board) not in BOOK_POSITIONS:
+                        break
+                    book_moves += 1
+                board.push(node.move)
+        book_depths[family].append(book_moves)
+        brilliant = sum(3 in node.nags for node in nodes if node.turn() != (side == "Trắng"))
+        if brilliant:
+            brilliant_games.append({"file": path.name, "opening": opening, "count": brilliant})
+        records.append({"file": path.name, "opening": opening, "family": family,
+                        "outcome": outcome, "side": side, "control": control,
+                        "date": date, "rating": own_rating, "opponent_rating": opponent_rating,
+                        "book_moves": book_moves, "brilliant": brilliant})
         if progress is not None and index % 100 == 0:
             progress(index, len(files))
     return {
@@ -146,7 +202,18 @@ def collect_stats(directory: Path, username: str, progress=None, cancel=None) ->
         "totals": dict(totals), "by_side": {k: dict(v) for k, v in by_side.items()},
         "by_control": {k: dict(v) for k, v in by_control.items()},
         "by_opening": {k: dict(v) for k, v in by_opening.items()},
+        "by_variation": {k: dict(v) for k, v in by_variation.items()},
         "by_month": {k: dict(v) for k, v in by_month.items()},
+        "ratings": {k: {"latest": values[-1], "peak": max(values)}
+                    for k, values in ratings.items() if values},
+        "opponent_ratings": {k: round(sum(values) / len(values))
+                             for k, values in opponent_ratings.items() if values},
+        "peak_rating": peak_rating,
+        "best_win": best_win,
+        "brilliant_games": brilliant_games,
+        "book_depths": {k: round(sum(values) / len(values), 1)
+                        for k, values in book_depths.items() if values},
+        "records": records,
         "average_moves": round(sum(plies) / len(plies) / 2, 1) if plies else 0.0,
     }
 
@@ -154,3 +221,114 @@ def collect_stats(directory: Path, username: str, progress=None, cancel=None) ->
 def score_percent(counts: dict) -> float:
     total = sum(counts.values())
     return round(100 * (counts.get("Thắng", 0) + counts.get("Hòa", 0) / 2) / total, 1) if total else 0.0
+
+
+def _analysis_phase(board, move) -> str:
+    if board.fullmove_number <= 12:
+        return "Khai cuộc"
+    if len(board.piece_map()) <= 12:
+        return "Tàn cuộc"
+    if board.is_capture(move) or board.gives_check(move):
+        return "Nước bắt/chiếu"
+    return "Trung cuộc khác"
+
+
+def collect_engine_stats(directory: Path, username: str, control: str = "Tất cả") -> dict:
+    """Summarize cached Stockfish reviews; coverage is always reported."""
+    cache_dir = directory / "engine_stats"
+    rows = []
+    analyzed_games = 0
+    for path in directory.glob("*.pgn"):
+        cache = cache_dir / (path.stem + ".json")
+        try:
+            payload = json.loads(cache.read_text(encoding="utf-8"))
+            if (payload.get("version") != ANALYSIS_VERSION or
+                    payload.get("mtime_ns") != path.stat().st_mtime_ns or
+                    payload.get("username", "").casefold() != username.casefold()):
+                continue
+        except (OSError, ValueError, TypeError):
+            continue
+        if control != "Tất cả" and payload.get("control") != control:
+            continue
+        analyzed_games += 1
+        rows.extend(payload.get("rows", []))
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["phase"]].append(row)
+    return {"games": analyzed_games, "moves": len(rows), "phases": {
+        phase: {"count": len(sample),
+                "accuracy": round(sum(item["accuracy"] for item in sample) / len(sample), 1),
+                "errors": sum(item["category"] in ("inaccuracy", "mistake", "miss", "blunder")
+                              for item in sample)}
+        for phase, sample in groups.items()}}
+
+
+def analyze_history_batch(directory: Path, username: str, engine_path: str,
+                          control: str = "Tất cả", max_games: int = 5,
+                          seconds: float = 0.25, progress=None, cancel=None) -> dict:
+    """Analyze a resumable batch; one atomic cache file per completed game."""
+    cache_dir = directory / "engine_stats"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    selected = []
+    for path in sorted(directory.glob("*.pgn"), reverse=True):
+        cache = cache_dir / (path.stem + ".json")
+        if cache.exists():
+            try:
+                payload = json.loads(cache.read_text(encoding="utf-8"))
+                if (payload.get("version") == ANALYSIS_VERSION and
+                        payload.get("mtime_ns") == path.stat().st_mtime_ns and
+                        payload.get("username", "").casefold() == username.casefold()):
+                    continue
+            except (OSError, ValueError, TypeError):
+                pass
+        selected.append(path)
+    completed = 0
+    engine = open_engine(engine_path)
+    configure_engine(engine, False)
+    try:
+        for path in selected:
+            if completed >= max_games or (cancel is not None and cancel.is_set()):
+                break
+            try:
+                with path.open("r", encoding="utf-8-sig", errors="replace") as stream:
+                    game = chess.pgn.read_game(stream)
+            except (OSError, ValueError):
+                continue
+            if game is None:
+                continue
+            white = game.headers.get("White", "").casefold()
+            black = game.headers.get("Black", "").casefold()
+            if username.casefold() not in (white, black):
+                continue
+            game_control = _time_control(game.headers.get("TimeControl", ""))
+            if control != "Tất cả" and game_control != control:
+                continue
+            color = chess.WHITE if white == username.casefold() else chess.BLACK
+            board = game.board()
+            rows = []
+            for move in game.mainline_moves():
+                if cancel is not None and cancel.is_set():
+                    break
+                if board.turn == color:
+                    result = assess_move(engine, board, move, seconds, recheck_severe=True)
+                    rows.append({"phase": _analysis_phase(board, move),
+                                 "accuracy": result["accuracy"],
+                                 "category": result["category"]})
+                    if progress is not None and len(rows) % 10 == 0:
+                        progress(completed, max_games, len(rows))
+                board.push(move)
+            if cancel is not None and cancel.is_set():
+                break
+            payload = {"version": ANALYSIS_VERSION, "mtime_ns": path.stat().st_mtime_ns,
+                       "username": username, "control": game_control, "rows": rows}
+            temporary = (cache_dir / (path.stem + ".tmp"))
+            temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            temporary.replace(cache_dir / (path.stem + ".json"))
+            completed += 1
+            if progress is not None:
+                progress(completed, max_games, len(rows))
+    finally:
+        engine.quit()
+    summary = collect_engine_stats(directory, username, control)
+    summary["new_games"] = completed
+    return summary
