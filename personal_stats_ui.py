@@ -41,8 +41,9 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
                                 style="Accent.TButton")
     analyze_button.pack(side="left")
     ttk.Label(popup, textvariable=status, padding=(16, 4)).pack(anchor="w")
-    palette = {"page": "#302e2b", "card": "#252421", "text": "#f4eee4",
-               "muted": "#b7ada1", "accent": "#e0a15e", "green": "#a9ce79"}
+    palette = {"page": "#302e2b", "card": "#252421", "tile": "#3d3932",
+               "text": "#f4eee4", "muted": "#b7ada1", "accent": "#f0ae66",
+               "green": "#b9dc86", "red": "#f18f79", "blue": "#8fc9df"}
     style = ttk.Style(popup)
     style.configure("Stats.TNotebook", background=palette["page"], borderwidth=0)
     style.configure("Stats.TNotebook.Tab", background="#3c3832", foreground=palette["text"],
@@ -53,14 +54,20 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
     tabs = ttk.Notebook(popup, style="Stats.TNotebook")
     tabs.pack(fill="both", expand=True, padx=16, pady=(8, 16))
     reports = {}
+    metric_rows = {}
     for name in ("Tổng quan", "Khai cuộc", "Phân tích", "Khoảnh khắc"):
         panel = tk.Frame(tabs, bg=palette["page"], padx=4, pady=4)
         tabs.add(panel, text=f"  {name}  ")
-        report = tk.Text(panel, wrap="word", bg=palette["card"], fg=palette["text"],
+        metric_row = tk.Frame(panel, bg=palette["page"])
+        metric_row.pack(fill="x", pady=(3, 10))
+        metric_rows[name] = metric_row
+        body = tk.Frame(panel, bg=palette["page"])
+        body.pack(fill="both", expand=True)
+        report = tk.Text(body, wrap="word", bg=palette["card"], fg=palette["text"],
                          insertbackground=palette["text"], selectbackground="#755538",
                          font=("Segoe UI", 11), borderwidth=0, padx=24, pady=18,
                          spacing2=4)
-        scrollbar = ttk.Scrollbar(panel, command=report.yview)
+        scrollbar = ttk.Scrollbar(body, command=report.yview)
         report.configure(yscrollcommand=scrollbar.set)
         report.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
@@ -70,10 +77,29 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
                              font=("Segoe UI Semibold", 18), spacing1=8, spacing3=8)
         report.tag_configure("muted", foreground=palette["muted"])
         report.tag_configure("good", foreground=palette["green"])
+        report.tag_configure("bad", foreground=palette["red"])
         report.tag_configure("link", foreground=palette["accent"], underline=True)
         report.configure(state="disabled")
         reports[name] = report
     active_report = reports["Tổng quan"]
+
+    def cards(tab: str, items: list[tuple[str, str, str, str]]) -> None:
+        """Show four prominent, glanceable figures above each detail report."""
+        row = metric_rows[tab]
+        for child in row.winfo_children():
+            child.destroy()
+        for column, (label, value, note, tone) in enumerate(items[:4]):
+            row.grid_columnconfigure(column, weight=1, uniform="stats")
+            tile = tk.Frame(row, bg=palette["tile"], padx=14, pady=11)
+            tile.grid(row=0, column=column, sticky="nsew",
+                      padx=(0, 8) if column < min(len(items), 4) - 1 else 0)
+            tk.Label(tile, text=label.upper(), bg=palette["tile"], fg=palette["muted"],
+                     font=("Segoe UI Semibold", 9), anchor="w").pack(fill="x")
+            tk.Label(tile, text=value, bg=palette["tile"], fg=palette.get(tone, palette["text"]),
+                     font=("Segoe UI Semibold", 22), anchor="w").pack(fill="x", pady=(3, 0))
+            tk.Label(tile, text=note, bg=palette["tile"], fg=palette["muted"],
+                     font=("Segoe UI", 9), anchor="w", justify="left",
+                     wraplength=155).pack(fill="x")
     def grouped(records: list[dict], key: str) -> dict:
         groups = defaultdict(Counter)
         for item in records:
@@ -120,6 +146,14 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
                  f"· thực tế {100 * actual:.1f}% trên {len(expected)} ván.", "muted")
             line("Đây là đối chiếu kết quả với Elo đối thủ, không phải xếp hạng "
                  "Chiến thuật/Chiến lược so với nhóm cùng Elo.", "muted")
+        cards("Tổng quan", [
+            ("Ván đã lưu", str(count), control, "accent"),
+            ("Điểm đạt", f"{score_percent(total):.1f}%" if count else "—",
+             "Thắng + ½ hòa", "green"),
+            ("Thắng", str(total.get("Thắng", 0)),
+             f"{total.get('Hòa', 0)} hòa · {total.get('Thua', 0)} thua", "blue"),
+            ("Elo cao nhất", str(max(rated)) if rated else "—", "Trong PGN", "text"),
+        ])
 
         def section(title: str, groups: dict, limit: int = 20) -> None:
             line(title, "title")
@@ -148,6 +182,16 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
         line("Bấm tên biến để xem các ván đã chơi. Điểm là kết quả ván, không phải đánh giá engine.", "muted")
         openings = grouped(selected, "family")
         variations_group = grouped(selected, "opening")
+        most_played = max(openings.items(), key=lambda item: sum(item[1].values()), default=None)
+        book_depth = ([item["book_moves"] for item in selected if item["book_moves"] is not None])
+        cards("Khai cuộc", [
+            ("Khai cuộc", str(len(openings)), "Họ khai cuộc", "accent"),
+            ("Biến đã chơi", str(len(variations_group)), "Trong PGN", "blue"),
+            ("Sách trung bình", f"{sum(book_depth) / len(book_depth):.1f}" if book_depth else "—",
+             "Nước của bạn", "green"),
+            ("Chơi nhiều nhất", str(sum(most_played[1].values())) if most_played else "—",
+             most_played[0][:24] if most_played else "Chưa có", "text"),
+        ])
         section("KHAI CUỘC CHƠI NHIỀU NHẤT", openings)
         opening_samples = [(name, values) for name, values in openings.items()
                            if sum(values.values()) >= 5 and name != "Không rõ khai cuộc"]
@@ -189,6 +233,15 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
         line("Con số chỉ gồm các nước mà PGN nguồn đã gắn ký hiệu; "
              "chưa phải kết quả rà soát mọi nước bằng Stockfish.", "muted")
         engine_data = collect_engine_stats(history_dir(data_dir, username), username, control)
+        phase_items = []
+        for label, phase in (("Khai cuộc", "Khai cuộc"), ("Chiến thuật*", "Nước bắt/chiếu"),
+                             ("Chiến lược*", "Trung cuộc khác"), ("Tàn cuộc", "Tàn cuộc")):
+            values = engine_data["phases"].get(phase)
+            phase_items.append((label, f"{values['accuracy']:.1f}" if values else "—",
+                                f"{values['count']} nước · /100" if values else "Chưa phân tích",
+                                "green" if values and values["accuracy"] >= 85 else
+                                "accent" if values else "muted"))
+        cards("Phân tích", phase_items)
         active_report = reports["Khoảnh khắc"]
         found_brilliant = engine_data["brilliant_moves"]
         line("BRILLIANT DO STOCKFISH ƯỚC LƯỢNG", "title")
@@ -223,13 +276,20 @@ def show_personal_stats(root: tk.Misc, data_dir: Path, username: str,
                 delta = own["accuracy"] - peer["accuracy"]
                 line(f"{phase}: bạn {own['accuracy']:.1f} · đối thủ {peer['accuracy']:.1f} "
                      f"· chênh {delta:+.1f} ({own['count']}/{peer['count']} nước)",
-                     "good" if delta >= 0 else None)
+                     "good" if delta >= 0 else "bad")
         if not engine_data["peer_moves"]:
             line("Chưa đủ dữ liệu đối thủ cùng Elo. Phân tích thêm ván để có đối chiếu.", "muted")
         line("Nhóm ‘Nước bắt/chiếu’ là phép đo gần đúng cho chiến thuật; "
              "‘Trung cuộc khác’ cho chiến lược. Chỉ số tăng độ tin cậy khi phân tích thêm ván.", "muted")
         active_report = reports["Khoảnh khắc"]
         critical = engine_data["critical_moves"]
+        issue_counts = Counter(item["category"] for item in critical)
+        cards("Khoảnh khắc", [
+            ("Brilliant", str(len(found_brilliant)), "Stockfish ước lượng", "green"),
+            ("Cần ôn", str(len(critical)), "Trong mẫu đã phân tích", "accent"),
+            ("Miss", str(issue_counts["miss"]), "Bỏ lỡ cơ hội", "blue"),
+            ("Blunder", str(issue_counts["blunder"]), "Ưu tiên xem lại", "red"),
+        ])
         line("NƯỚC ĐI CẦN ÔN · BẤM ĐỂ MỞ VÁN", "title")
         line(f"{len(critical)} nước Inaccuracy, Mistake, Miss hoặc Blunder trong mẫu đã phân tích.")
         for issue, amount in Counter(item.get("issue") or "Khác" for item in critical).most_common():
