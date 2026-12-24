@@ -3,6 +3,8 @@
 import sys
 import tempfile
 import tkinter as tk
+import threading
+import time
 import unittest
 from concurrent.futures import Future
 from pathlib import Path
@@ -33,6 +35,26 @@ class UiResponsivenessTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.app._close()
+
+    def test_close_hides_window_even_if_capture_stop_is_slow(self) -> None:
+        release = threading.Event()
+        started = threading.Event()
+
+        class SlowStream:
+            def close(self):
+                started.set()
+                release.wait(2)
+
+        self.app.live_stream = SlowStream()
+        try:
+            began = time.monotonic()
+            self.app._close()
+            self.assertLess(time.monotonic() - began, 0.5)
+            with self.assertRaises(tk.TclError):
+                self.root.winfo_exists()
+            self.assertTrue(started.wait(1))
+        finally:
+            release.set()
 
     def test_rapid_navigation_analyses_only_the_last_position(self) -> None:
         with patch.object(self.app, "_request_analysis") as request:

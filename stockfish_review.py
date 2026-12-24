@@ -519,6 +519,7 @@ class ChessReviewApp:
         self.live_branch_active = False
         self.live_flipped = False
         self.live_turn_uncertain = False
+        self._closing = False
         self.full = True
         self.flipped = False
         self.selected_square: int | None = None
@@ -3647,42 +3648,64 @@ class ChessReviewApp:
         self.coach_close = close_panel
 
     def _close(self) -> None:
-        self._stop_live_capture()
-        if self.fit_job is not None:
-            self.root.after_cancel(self.fit_job)
-            self.fit_job = None
-        if self.analysis_job is not None:
-            self.root.after_cancel(self.analysis_job)
-            self.analysis_job = None
-        if self.bar_job is not None:
-            self.root.after_cancel(self.bar_job)
-            self.bar_job = None
-        self._dismiss_coach_panel()
+        if self._closing:
+            return
+        self._closing = True
+        # Hide the window before releasing native capture and UCI resources.
+        # Both stop() and engine interruption may wait for another thread.
+        self.root.withdraw()
+        if self.live_job is not None:
+            self.root.after_cancel(self.live_job)
+            self.live_job = None
+        if self.live_processing is not None:
+            self.live_processing.cancel()
+            self.live_processing = None
+        stream = self.live_stream
+        self.live_stream = None
+        self.live_tracker = None
         self.stats_cancel.set()
-        self.stats_engine.interrupt()
         self.overview_cancel.set()
-        self.overview_engine.interrupt()
-        self._stop_autoplay()
-        self._cancel_current_analysis()
+        if self.analysis_cancel is not None:
+            self.analysis_cancel.set()
+        if self.future is not None:
+            self.future.cancel()
+        if self.accuracy_future is not None:
+            self.accuracy_future.cancel()
+        if self.autoplay_job is not None:
+            self.root.after_cancel(self.autoplay_job)
+            self.autoplay_job = None
         # Polling callbacks are registered with Tk; cancel them before their
         # Python commands disappear with the window.
         for job in self.root.tk.splitlist(self.root.tk.call("after", "info")):
             self.root.after_cancel(job)
-        self.executor.submit(self.analysis_engine.close)
-        self.executor.shutdown(wait=False)
-        self.accuracy_engine.interrupt()
-        self.accuracy_executor.submit(self.accuracy_engine.close)
-        self.accuracy_executor.shutdown(wait=False)
-        # These sessions also own Stockfish processes. Queue their cleanup on
-        # the same workers after interrupted searches finish.
-        self.stats_executor.submit(self.stats_engine.close)
-        self.stats_executor.shutdown(wait=False)
-        self.overview_executor.submit(self.overview_engine.close)
-        self.overview_executor.shutdown(wait=False)
-        self.sync_executor.shutdown(wait=False, cancel_futures=True)
-        self.opening_executor.shutdown(wait=False, cancel_futures=True)
-        self.live_executor.shutdown(wait=False, cancel_futures=True)
+        threading.Thread(target=self._finish_close, args=(stream,),
+                         name="stockfish-close", daemon=True).start()
         self.root.destroy()
+
+    def _finish_close(self, stream: WindowCaptureStream | None) -> None:
+        """Release slow capture and engine resources without blocking Tk."""
+        if stream is not None:
+            def stop_stream() -> None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+            threading.Thread(target=stop_stream, name="capture-close", daemon=True).start()
+        for executor, session in (
+            (self.executor, self.analysis_engine),
+            (self.accuracy_executor, self.accuracy_engine),
+            (self.stats_executor, self.stats_engine),
+            (self.overview_executor, self.overview_engine),
+        ):
+            try:
+                session.interrupt()
+                executor.submit(session.close)
+            except RuntimeError:
+                pass
+            finally:
+                executor.shutdown(wait=False, cancel_futures=False)
+        for executor in (self.sync_executor, self.opening_executor, self.live_executor):
+            executor.shutdown(wait=False, cancel_futures=True)
 
 
 def main() -> None:
