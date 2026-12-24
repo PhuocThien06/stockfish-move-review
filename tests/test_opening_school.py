@@ -160,8 +160,10 @@ class OpeningSchoolTests(unittest.TestCase):
             school.withdraw()
             try:
                 school._open_family("Sicilian Defense")
-                self.assertFalse(school.show_all_chapters)
+                self.assertTrue(school.show_all_chapters)
                 self.assertEqual(5, len(featured_chapters(school.groups[school.family])))
+                school._toggle_all_chapters()
+                self.assertFalse(school.show_all_chapters)
                 school._toggle_all_chapters()
                 self.assertTrue(school.show_all_chapters)
                 first = next(iter(school.groups[school.family]))
@@ -169,6 +171,60 @@ class OpeningSchoolTests(unittest.TestCase):
                 self.assertEqual(5, len(school.filtered))
                 school._toggle_all_variations()
                 self.assertEqual(len(school.groups[school.family][first]), len(school.filtered))
+            finally:
+                school.destroy()
+                root.destroy()
+
+    @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
+    def test_lesson_starts_next_unlearned_variation_and_filters_catalog(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            school = OpeningSchool(root, Path(folder),
+                                   Path(__file__).resolve().parents[1] / "pieces")
+            school.withdraw()
+            try:
+                school.category_filter.set("Cánh")
+                self.assertTrue(school.filtered_families)
+                self.assertTrue(all(school.groups[family][next(iter(school.groups[family]))][0].eco.startswith("A")
+                                    for family in school.filtered_families))
+                school.category_filter.set("Tất cả")
+                school._open_family("Italian Game")
+                school._open_chapter(next(iter(school.groups[school.family])))
+                lines = school.groups[school.family][school.chapter]
+                school.progress[progress_key(lines[0])] = {"count": 1, "due": "9999-01-01"}
+                school._start_learning()
+                self.assertTrue(school.practice)
+                self.assertEqual(lines[1], school.line)
+                self.assertEqual(1, len(school.board.find_withtag("guide_arrow")))
+            finally:
+                school.destroy()
+                root.destroy()
+
+    @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
+    def test_review_prefers_due_and_timed_mode_expires_without_progress(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            school = OpeningSchool(root, Path(folder),
+                                   Path(__file__).resolve().parents[1] / "pieces")
+            school.withdraw()
+            try:
+                school._open_family("Italian Game")
+                school._open_chapter(next(iter(school.groups[school.family])))
+                lines = school.groups[school.family][school.chapter]
+                school.progress[progress_key(lines[1])] = {"count": 1, "due": "2000-01-01"}
+                school._start_review()
+                self.assertEqual(lines[1], school.line)
+                self.assertTrue(school.practice)
+                school._start_timed()
+                self.assertEqual("Tính giờ", school.session_mode)
+                school._cancel_timer()
+                school.seconds_remaining = 1
+                school._tick_timer()
+                self.assertFalse(school.practice)
+                self.assertEqual(1, len(school.progress))
+                self.assertIn("HẾT GIỜ", school.feedback.get())
             finally:
                 school.destroy()
                 root.destroy()

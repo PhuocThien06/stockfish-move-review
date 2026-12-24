@@ -39,6 +39,31 @@ def opening_chapter(line: OpeningLine) -> str:
     return detail.split(",", 1)[0].strip() or "Dòng chính"
 
 
+def course_side(lines: list[OpeningLine]) -> str:
+    """Give a catalog hint; the source is a taxonomy, not a repertoire."""
+    if not lines:
+        return "Cả hai"
+    name = opening_family(lines[0]).casefold()
+    if "defense" in name or "defence" in name:
+        return "Đen"
+    if any(word in name for word in ("opening", "game", "attack", "system", "gambit")):
+        return "Trắng"
+    return "Cả hai"
+
+
+def course_level(lines: list[OpeningLine]) -> str:
+    lengths = sorted(len(line.sans) for line in lines)
+    depth = lengths[len(lengths) // 2] if lengths else 0
+    return "Nâng cao" if depth >= 16 else "Trung bình" if depth >= 8 else "Cơ bản"
+
+
+def course_category(lines: list[OpeningLine]) -> str:
+    if not lines:
+        return "Khác"
+    eco = lines[0].eco[:1]
+    return {"A": "Cánh", "B": "Nửa mở", "C": "Mở", "D": "Kín", "E": "Kín"}.get(eco, "Khác")
+
+
 def course_lesson(line: OpeningLine) -> str:
     """Group named positions into teachable themes instead of one lesson per name."""
     chapter = opening_chapter(line)
@@ -167,7 +192,7 @@ def lesson_for(line: OpeningLine, ply: int) -> str:
                 if ":" not in line.name else "")
         return (f"{line.eco} · {line.name}\n\n"
                 + note +
-                "Bấm Tiếp để xem từng nước. Chọn Luyện để tự đi các nước trên bàn; "
+                "Bấm Học hoặc Luyện để tự đi các nước trên bàn; "
                 "đối phương sẽ đáp theo đúng biến đang học. Bạn có thể tìm một biến khác bất cứ lúc nào.")
     before = position_at(line, ply - 1)
     move = before.parse_san(line.sans[ply - 1])
@@ -191,8 +216,11 @@ class OpeningSchool(tk.Toplevel):
         super().__init__(parent)
         self.title("Thư viện khai cuộc · Stockfish Review")
         self.configure(bg=PALETTE["bg"])
-        self.geometry("1320x820")
+        width = min(1380, max(980, self.winfo_screenwidth() - 120))
+        height = min(900, max(660, self.winfo_screenheight() - 120))
+        self.geometry(f"{width}x{height}")
         self.minsize(980, 660)
+        self.gallery_page_size = 4 if height < 760 else 8
         self.lines = load_lines()
         self.groups = grouped_openings(self.lines)
         self.filtered: list[OpeningLine] = []
@@ -209,6 +237,9 @@ class OpeningSchool(tk.Toplevel):
         self.drag_moved = False
         self.practice = False
         self.knowledge_test = False
+        self.session_mode = ""
+        self.timer_job: str | None = None
+        self.seconds_remaining = 0
         self.practice_side = "Cả hai"
         self.player_moves_done = 0
         self.test_mistakes = 0
@@ -230,10 +261,18 @@ class OpeningSchool(tk.Toplevel):
         self.side_var = tk.StringVar(value=saved.get("side", "Cả hai"))
         self.query = tk.StringVar()
         self.eco_var = tk.StringVar(value="Tất cả")
+        self.side_filter = tk.StringVar(value="Cả hai")
+        self.level_filter = tk.StringVar(value="Tất cả")
+        self.category_filter = tk.StringVar(value="Tất cả")
         self.status = tk.StringVar(value=f"{len(self.lines):,} biến từ danh mục Lichess · chọn một biến để học")
         self._build()
+        self.bind("<MouseWheel>", self._on_mousewheel)
+        self.bind("<Configure>", self._on_resize)
         self.query.trace_add("write", lambda *_: self._filter())
         self.eco_var.trace_add("write", lambda *_: self._filter())
+        self.side_filter.trace_add("write", lambda *_: self._filter())
+        self.level_filter.trace_add("write", lambda *_: self._filter())
+        self.category_filter.trace_add("write", lambda *_: self._filter())
         self._filter()
 
     def _label(self, parent, text, *, size=10, bold=False, color="ink"):
@@ -247,6 +286,30 @@ class OpeningSchool(tk.Toplevel):
                          fg="white" if accent else PALETTE["ink"],
                          activebackground="#bd854d" if accent else "#514b43",
                          font=("Segoe UI", 10, "bold"), padx=14, pady=8)
+
+    def _on_mousewheel(self, event):
+        steps = max(1, abs(event.delta) // 120)
+        direction = -1 if event.delta > 0 else 1
+        if self.chapters_view.winfo_ismapped():
+            self.chapter_canvas.yview_scroll(direction * steps, "units")
+            return "break"
+        if self.study_view.winfo_ismapped():
+            if event.widget in (self.listbox, self.lesson):
+                return None  # Text and listbox handle their own wheel events.
+            self.listbox.yview_scroll(direction * steps, "units")
+            return "break"
+        if self.gallery.winfo_ismapped():
+            self._change_page(direction)
+            return "break"
+
+    def _on_resize(self, event):
+        if event.widget is not self:
+            return
+        page_size = 4 if event.height < 760 else 8
+        if page_size != self.gallery_page_size:
+            self.gallery_page_size = page_size
+            self.page = 0
+            self._render_gallery()
 
     def _build(self):
         header = tk.Frame(self, bg=PALETTE["bg"], padx=20, pady=16)
@@ -266,6 +329,15 @@ class OpeningSchool(tk.Toplevel):
         ttk.Combobox(filters, textvariable=self.eco_var,
                      values=("Tất cả", "A", "B", "C", "D", "E"),
                      state="readonly", width=10).pack(side="left", padx=8)
+        ttk.Combobox(filters, textvariable=self.side_filter,
+                     values=("Cả hai", "Trắng", "Đen"),
+                     state="readonly", width=10).pack(side="left", padx=4)
+        ttk.Combobox(filters, textvariable=self.level_filter,
+                     values=("Tất cả", "Cơ bản", "Trung bình", "Nâng cao"),
+                     state="readonly", width=12).pack(side="left", padx=4)
+        ttk.Combobox(filters, textvariable=self.category_filter,
+                     values=("Tất cả", "Mở", "Nửa mở", "Kín", "Cánh"),
+                     state="readonly", width=10).pack(side="left", padx=4)
         self.gallery_count = tk.Label(filters, bg=PALETTE["bg"], fg=PALETTE["muted"],
                                       font=("Segoe UI", 10))
         self.gallery_count.pack(side="right")
@@ -285,6 +357,8 @@ class OpeningSchool(tk.Toplevel):
         self._button(self.profile, "Tìm lối chơi", self._quiz).pack(side="right")
         self.style_var.trace_add("write", lambda *_: self._save_profile())
         self.side_var.trace_add("write", lambda *_: self._side_changed())
+        self.featured = tk.Frame(self.gallery, bg=PALETTE["bg"])
+        self.featured.pack(fill="x", pady=(0, 8))
         self.cards = tk.Frame(self.gallery, bg=PALETTE["bg"])
         self.cards.pack(fill="both", expand=True)
         pager = tk.Frame(self.gallery, bg=PALETTE["bg"])
@@ -304,6 +378,8 @@ class OpeningSchool(tk.Toplevel):
         self._button(nav, "Ôn lại khóa", self._reset_course_progress).pack(side="right")
         self.all_chapters_button = self._button(nav, "Xem toàn bộ bài", self._toggle_all_chapters)
         self.all_chapters_button.pack(side="right", padx=(0, 8))
+        self.course_summary = tk.Frame(self.chapters_view, bg=PALETTE["panel"], padx=14, pady=10)
+        self.course_summary.pack(fill="x", pady=(0, 10))
         chapter_canvas = tk.Canvas(self.chapters_view, bg=PALETTE["bg"], highlightthickness=0)
         self.chapter_canvas = chapter_canvas
         chapter_canvas.pack(side="left", fill="both", expand=True)
@@ -324,11 +400,25 @@ class OpeningSchool(tk.Toplevel):
         self._button(self.chapter_pager, "Bài sau ›", lambda: self._change_chapter_page(1)).pack(side="left")
         body = tk.Frame(self, bg=PALETTE["bg"], padx=16)
         self.study_view = body
-        sidebar = tk.Frame(body, bg=PALETTE["panel"], padx=12, pady=12, width=330)
-        sidebar.pack(side="left", fill="y", padx=(0, 12))
+        sidebar = tk.Frame(body, bg=PALETTE["panel"], padx=14, pady=12, width=390)
+        sidebar.pack(side="right", fill="y", padx=(12, 0))
         sidebar.pack_propagate(False)
-        self._button(sidebar, "← Các bài", self._show_chapters).pack(anchor="w", pady=(0, 12))
-        self._button(sidebar, "Ôn lại bài", self._reset_chapter_progress).pack(anchor="w", pady=(0, 12))
+        self._button(sidebar, "← Các bài", self._show_chapters).pack(anchor="w", pady=(0, 10))
+        self.lesson_title = self._label(sidebar, "", size=15, bold=True)
+        self.lesson_title.pack(fill="x", pady=(0, 3))
+        self.lesson_meta = self._label(sidebar, "", color="muted")
+        self.lesson_meta.pack(fill="x", pady=(0, 10))
+        self._label(sidebar, "CÁCH LUYỆN", bold=True, color="orange").pack(anchor="w", pady=(0, 6))
+        modes = tk.Frame(sidebar, bg=PALETTE["panel"])
+        modes.pack(fill="x", pady=(0, 10))
+        self._button(modes, "Học", self._start_learning, True).grid(row=0, column=0, sticky="ew", padx=2, pady=2)
+        self._button(modes, "Luyện", self._start_review).grid(row=0, column=1, sticky="ew", padx=2, pady=2)
+        self._button(modes, "Drill", self._start_drill).grid(row=0, column=2, sticky="ew", padx=2, pady=2)
+        self._button(modes, "Tính giờ", self._start_timed).grid(row=1, column=0, sticky="ew", padx=2, pady=2)
+        self._button(modes, "Kiểm tra", self._toggle_test).grid(row=1, column=1, sticky="ew", padx=2, pady=2)
+        for col in range(3):
+            modes.grid_columnconfigure(col, weight=1)
+        self._button(sidebar, "Ôn lại bài", self._reset_chapter_progress).pack(anchor="w", pady=(0, 10))
         self.study_heading = self._label(sidebar, "CÁC BIẾN TRONG BÀI", bold=True, color="orange")
         self.study_heading.pack(fill="x", pady=(0, 8))
         self.all_variations_button = self._button(sidebar, "Xem toàn bộ biến", self._toggle_all_variations)
@@ -343,6 +433,8 @@ class OpeningSchool(tk.Toplevel):
         self.listbox.bind("<<ListboxSelect>>", self._choose)
         content = tk.Frame(body, bg=PALETTE["panel"], padx=16, pady=12)
         content.pack(side="left", fill="both", expand=True)
+        self.study_breadcrumb = self._label(content, "", size=12, bold=True, color="orange")
+        self.study_breadcrumb.pack(fill="x", pady=(0, 10))
         self.board = tk.Canvas(content, width=480, height=480, highlightthickness=0)
         self.feedback = tk.StringVar()
         self.feedback_label = tk.Label(content, textvariable=self.feedback, bg=PALETTE["panel"],
@@ -353,21 +445,21 @@ class OpeningSchool(tk.Toplevel):
         self.board.bind("<ButtonPress-1>", self._press_board)
         self.board.bind("<B1-Motion>", self._drag_board)
         self.board.bind("<ButtonRelease-1>", self._release_board)
-        actions = tk.Frame(content, bg=PALETTE["panel"])
-        actions.pack(fill="x", pady=(12, 8))
+        actions = tk.Frame(sidebar, bg=PALETTE["panel"])
+        actions.pack(fill="x", pady=(0, 8), before=self.study_heading)
         self.back_button = self._button(actions, "‹ Trước", self._back)
-        self.back_button.pack(side="left")
+        self.back_button.grid(row=0, column=0, sticky="ew", padx=2, pady=2)
         self.next_button = self._button(actions, "Tiếp ›", self._next)
-        self.next_button.pack(side="left", padx=7)
+        self.next_button.grid(row=0, column=1, sticky="ew", padx=2, pady=2)
         self.practice_button = self._button(actions, "Luyện biến này", self._toggle_practice, True)
-        self.practice_button.pack(side="left")
         self.test_button = self._button(actions, "Kiểm tra kiến thức", self._toggle_test)
-        self.test_button.pack(side="left", padx=7)
-        self._label(content, "LỜI GIẢNG THEO TỪNG NƯỚC", bold=True, color="orange").pack(anchor="w")
-        self.lesson = tk.Text(content, height=6, wrap="word", relief="flat", bd=0,
+        actions.grid_columnconfigure(0, weight=1)
+        actions.grid_columnconfigure(1, weight=1)
+        self._label(sidebar, "GIẢI THÍCH NƯỚC ĐI", bold=True, color="orange").pack(anchor="w", pady=(9, 4))
+        self.lesson = tk.Text(sidebar, height=7, wrap="word", relief="flat", bd=0,
                               bg=PALETTE["panel"], fg=PALETTE["ink"],
                               font=("Segoe UI", 10), state="disabled")
-        self.lesson.pack(fill="both", expand=True)
+        self.lesson.pack(fill="x")
         self.status_label = tk.Label(self, textvariable=self.status, bg=PALETTE["bg"], fg=PALETTE["muted"],
                                      anchor="w", padx=20, pady=8, font=("Segoe UI", 9))
         self.status_label.pack(fill="x")
@@ -381,11 +473,15 @@ class OpeningSchool(tk.Toplevel):
                                           encoding="utf-8")
         except OSError:
             pass
+        if self.gallery.winfo_ismapped():
+            self._render_featured()
 
     def _side_changed(self):
         self._save_profile()
         if self.practice:
             self._cancel_reply()
+            self._cancel_timer()
+            self.session_mode = "Luyện"
             self.practice_side = self.side_var.get()
             self.ply = 0
             self.player_moves_done = 0
@@ -398,6 +494,29 @@ class OpeningSchool(tk.Toplevel):
         if self.reply_job is not None:
             self.after_cancel(self.reply_job)
             self.reply_job = None
+
+    def _cancel_timer(self):
+        if self.timer_job is not None:
+            self.after_cancel(self.timer_job)
+            self.timer_job = None
+
+    def _tick_timer(self):
+        self.timer_job = None
+        if not self.practice or self.session_mode != "Tính giờ":
+            return
+        self.seconds_remaining -= 1
+        if self.seconds_remaining <= 0:
+            self._cancel_reply()
+            self.practice = False
+            self.knowledge_test = False
+            self.session_mode = ""
+            self._update_session_buttons()
+            self.feedback.set("HẾT GIỜ · Hãy thử lại biến này.")
+            self.status.set("Hết 60 giây. Chưa lưu tiến độ cho lần thử này.")
+            self._render()
+            return
+        self.status.set(f"Tính giờ · còn {self.seconds_remaining} giây · {self.ply}/{len(self.line.sans)} nước")
+        self.timer_job = self.after(1000, self._tick_timer)
 
     def _queue_reply(self):
         if (not self.practice or self.line is None or self.reply_job is not None
@@ -423,19 +542,22 @@ class OpeningSchool(tk.Toplevel):
             self._complete_practice()
 
     def _complete_practice(self):
+        self._cancel_timer()
         if self.knowledge_test:
             total = self.player_moves_done + self.test_mistakes
             score = round(100 * self.player_moves_done / max(1, total))
-            if score >= 80:
+            target = 100 if self.session_mode == "Drill" else 80
+            if score >= target:
                 due = self._record_practice(self.line, test_score=score)
-                message = f"Kiểm tra đạt {score}% · {self.test_mistakes} lần sai. Ôn tiếp: {due}."
+                message = f"{self.session_mode} đạt {score}% · {self.test_mistakes} lần sai. Ôn tiếp: {due}."
             else:
-                message = f"Kiểm tra đạt {score}% · {self.test_mistakes} lần sai. Hãy luyện lại rồi kiểm tra tiếp."
+                message = f"{self.session_mode} đạt {score}% · {self.test_mistakes} lần sai. Hãy luyện lại rồi thử tiếp."
         else:
             due = self._record_practice(self.line)
             message = f"Hoàn thành biến! Lần ôn tiếp theo: {due}."
         self.practice = False
         self.knowledge_test = False
+        self.session_mode = ""
         self._update_session_buttons()
         self._render()
         self.status.set(message)
@@ -474,10 +596,22 @@ class OpeningSchool(tk.Toplevel):
     def _filter(self):
         query = self.query.get().casefold().strip()
         eco = self.eco_var.get()
-        self.filtered_families = [family for family, chapters in self.groups.items()
-                                  if any((eco == "Tất cả" or line.eco.startswith(eco))
-                                         and (not query or query in f"{line.eco} {line.name}".casefold())
-                                         for lines in chapters.values() for line in lines)]
+        side = self.side_filter.get()
+        level = self.level_filter.get()
+        category = self.category_filter.get()
+        self.filtered_families = []
+        for family, chapters in self.groups.items():
+            lines = [line for variants in chapters.values() for line in variants]
+            if side != "Cả hai" and course_side(lines) not in (side, "Cả hai"):
+                continue
+            if level != "Tất cả" and course_level(lines) != level:
+                continue
+            if category != "Tất cả" and course_category(lines) != category:
+                continue
+            if any((eco == "Tất cả" or line.eco.startswith(eco))
+                   and (not query or query in f"{line.eco} {line.name}".casefold())
+                   for line in lines):
+                self.filtered_families.append(family)
         self.filtered_families.sort(key=lambda family: (-sum(map(len, self.groups[family].values())), family))
         self.page = 0
         self._render_gallery()
@@ -503,33 +637,79 @@ class OpeningSchool(tk.Toplevel):
         return canvas
 
     def _render_gallery(self):
+        self._render_featured()
         for child in self.cards.winfo_children():
             child.destroy()
         families = self.filtered_families
-        pages = max(1, (len(families) + 7) // 8)
+        page_size = self.gallery_page_size
+        pages = max(1, (len(families) + page_size - 1) // page_size)
         self.page = max(0, min(self.page, pages - 1))
         self.gallery_count.configure(text=f"{len(families)} khóa · {len(self.lines):,} biến")
         self.page_label.configure(text=f"Trang {self.page + 1}/{pages}")
         accents = ("#81632f", "#975342", "#286d68", "#3e5f91", "#745886", "#6d7338")
-        for index, family in enumerate(families[self.page*8:(self.page+1)*8]):
+        for index, family in enumerate(families[self.page*page_size:(self.page+1)*page_size]):
             lines = [line for group in self.groups[family].values() for line in group]
             line = min(lines, key=lambda item: (abs(len(item.sans)-6), len(item.name)))
-            card = tk.Frame(self.cards, bg=accents[(self.page*8+index) % len(accents)],
-                            padx=10, pady=9, width=270, height=262)
+            card = tk.Frame(self.cards, bg=accents[(self.page*page_size+index) % len(accents)],
+                            padx=9, pady=7, width=250, height=198)
             card.grid(row=index // 4, column=index % 4, padx=8, pady=8, sticky="nsew")
             card.grid_propagate(False)
-            preview = self._mini_board(card, line, 160)
+            preview = self._mini_board(card, line, 104)
             preview.pack(anchor="center")
-            name = tk.Label(card, text=family, bg="#252320", fg="#f4f1ea",
-                            font=("Segoe UI", 11, "bold"), wraplength=240,
-                            padx=8, pady=8, height=2)
+            name = tk.Label(card, text=family, bg="#f6f4ef", fg="#222b24",
+                            font=("Segoe UI", 10, "bold"), wraplength=220,
+                            padx=7, pady=4, height=2)
             name.pack(fill="x", pady=(8, 0))
-            meta = tk.Label(card, text=f"{len(self.groups[family])} bài · {len(lines)} biến",
+            meta = tk.Label(card, text=f"{course_side(lines)} · {len(self.groups[family])} bài · {len(lines)} biến",
                             bg=card.cget("bg"), fg="#f4f1ea", font=("Segoe UI", 9))
             meta.pack(anchor="w", pady=(6, 0))
             for widget in (card, preview, name, meta):
                 widget.bind("<Button-1>", lambda _event, value=family: self._open_family(value))
             self.cards.grid_columnconfigure(index % 4, weight=1)
+
+    def _render_featured(self):
+        for child in self.featured.winfo_children():
+            child.destroy()
+        learned = []
+        for family, chapters in self.groups.items():
+            lines = [line for variants in chapters.values() for line in variants]
+            count = sum(progress_key(line) in self.progress for line in lines)
+            if count:
+                learned.append((count, family, len(lines)))
+        learned.sort(reverse=True)
+        recommended = [family for family in self.filtered_families if family not in {item[1] for item in learned}]
+        if self.style_var.get() == "Tấn công":
+            recommended.sort(key=lambda family: (not any(word in family.casefold()
+                             for word in ("attack", "gambit", "sicilian")), family))
+        elif self.style_var.get() == "Chắc chắn":
+            recommended.sort(key=lambda family: (not any(word in family.casefold()
+                             for word in ("caro", "slav", "london", "réti", "queen")), family))
+        sections = []
+        if learned:
+            sections.append(("ĐANG HỌC", [family for _, family, _ in learned[:3]]))
+        if recommended:
+            sections.append(("DÀNH CHO BẠN", recommended[:3]))
+        if self.gallery_page_size == 4:
+            sections = sections[:1]
+        for heading_text, families in sections:
+            tk.Label(self.featured, text=heading_text, bg=PALETTE["bg"], fg=PALETTE["ink"],
+                     font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x", pady=(0, 3))
+            row = tk.Frame(self.featured, bg=PALETTE["bg"])
+            row.pack(fill="x", pady=(0, 5))
+            for col, family in enumerate(families):
+                chapters = self.groups[family]
+                lines = [line for variants in chapters.values() for line in variants]
+                done = sum(progress_key(line) in self.progress for line in lines)
+                card = tk.Frame(row, bg="#3b4135", padx=10, pady=3)
+                card.grid(row=0, column=col, sticky="ew", padx=(0, 8))
+                tk.Label(card, text=family, bg="#3b4135", fg="#f3f1ed",
+                         font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x")
+                tk.Label(card, text=f"{done}/{len(lines)} biến · {len(chapters)} bài",
+                         bg="#3b4135", fg="#c5c2ba", font=("Segoe UI", 8), anchor="w").pack(fill="x")
+                card.bind("<Button-1>", lambda _event, value=family: self._open_family(value))
+                for child in card.winfo_children():
+                    child.bind("<Button-1>", lambda _event, value=family: self._open_family(value))
+                row.grid_columnconfigure(col, weight=1)
 
     def _change_page(self, amount):
         self.page += amount
@@ -537,8 +717,10 @@ class OpeningSchool(tk.Toplevel):
 
     def _show_gallery(self):
         self._cancel_reply()
+        self._cancel_timer()
         self.practice = False
         self.knowledge_test = False
+        self.session_mode = ""
         self._update_session_buttons()
         self.chapters_view.pack_forget()
         self.study_view.pack_forget()
@@ -548,7 +730,7 @@ class OpeningSchool(tk.Toplevel):
     def _open_family(self, family: str):
         self.family = family
         self.chapter_page = 0
-        self.show_all_chapters = False
+        self.show_all_chapters = True
         self._show_chapters()
 
     def _show_chapters(self):
@@ -556,14 +738,38 @@ class OpeningSchool(tk.Toplevel):
             self._show_gallery()
             return
         self._cancel_reply()
+        self._cancel_timer()
         self.practice = False
         self.knowledge_test = False
+        self.session_mode = ""
         self._update_session_buttons()
         self.gallery.pack_forget()
         self.study_view.pack_forget()
         self.chapters_view.pack(fill="both", expand=True, before=self.status_label)
         count = sum(map(len, self.groups[self.family].values()))
-        self.course_title.configure(text=f"{self.family} · {len(self.groups[self.family])} bài · {count} biến")
+        all_lines = [line for variants in self.groups[self.family].values() for line in variants]
+        done = sum(progress_key(line) in self.progress for line in all_lines)
+        ecos = sorted({line.eco for line in all_lines})
+        eco_range = ecos[0] if len(ecos) == 1 else f"{ecos[0]}–{ecos[-1]}"
+        self.course_title.configure(text=self.family)
+        for child in self.course_summary.winfo_children():
+            child.destroy()
+        representative = min(all_lines, key=lambda item: (abs(len(item.sans)-6), len(item.name)))
+        self._mini_board(self.course_summary, representative, 112).pack(side="left", padx=(0, 18))
+        info = tk.Frame(self.course_summary, bg=PALETTE["panel"])
+        info.pack(side="left", fill="both", expand=True)
+        self._label(info, f"{eco_range}  ·  {course_side(all_lines)}  ·  {course_level(all_lines)}",
+                    size=11, bold=True, color="orange").pack(anchor="w")
+        self._label(info, f"{len(self.groups[self.family])} bài · {count} biến · {done} đã học",
+                    size=11).pack(anchor="w", pady=(4, 0))
+        self._label(info, "Học theo từng bài, luyện các biến trên bàn và ôn lại khi đến hạn.",
+                    color="muted").pack(anchor="w", pady=(3, 0))
+        bar = tk.Frame(info, bg="#494640", height=7)
+        bar.pack(fill="x", pady=(12, 0))
+        bar.pack_propagate(False)
+        if done:
+            tk.Frame(bar, bg="#8fbd54").place(relx=0, rely=0, relwidth=done / count, relheight=1)
+        self._button(self.course_summary, "Học tiếp ›", self._start_course, True).pack(side="right", padx=(12, 0))
         if len(self.groups[self.family]) > 5:
             self.all_chapters_button.pack(side="right", padx=(0, 8))
         else:
@@ -577,6 +783,16 @@ class OpeningSchool(tk.Toplevel):
         self.show_all_chapters = not self.show_all_chapters
         self.chapter_page = 0
         self._show_chapters()
+
+    def _start_course(self):
+        if self.family is None:
+            return
+        chapters = self.groups[self.family]
+        next_chapter = next((name for name, lines in chapters.items()
+                             if any(progress_key(line) not in self.progress for line in lines)),
+                            next(iter(chapters)))
+        self._open_chapter(next_chapter)
+        self._start_learning()
 
     def _render_chapters(self):
         for child in self.chapter_cards.winfo_children():
@@ -610,6 +826,12 @@ class OpeningSchool(tk.Toplevel):
             self._label(title, chapter, size=12, bold=True).pack(anchor="w")
             self._label(title, f"{len(lines)} biến · đã học {learned}"
                         + (f" · {due} đến hạn ôn" if due else ""), color="muted").pack(anchor="w")
+            bar = tk.Frame(title, bg="#4a4742", height=5)
+            bar.pack(fill="x", pady=(5, 0))
+            bar.pack_propagate(False)
+            if learned:
+                fill = tk.Frame(bar, bg="#8fbd54")
+                fill.place(relx=0, rely=0, relwidth=learned / len(lines), relheight=1)
             preview = self._mini_board(row, lines[0], 80)
             preview.pack(side="right")
             for widget in (row, badge, title, preview, *title.winfo_children()):
@@ -623,8 +845,75 @@ class OpeningSchool(tk.Toplevel):
         self.chapter = chapter
         self.show_all_variations = False
         self._render_variations()
+        self.lesson_title.configure(text=chapter)
+        self._refresh_lesson_meta()
+        self.study_breadcrumb.configure(text=f"{self.family}  ›  {chapter}")
         self.chapters_view.pack_forget()
         self.study_view.pack(fill="both", expand=True, before=self.status_label)
+
+    def _refresh_lesson_meta(self):
+        if self.family is None or self.chapter is None:
+            return
+        lines = self.groups[self.family][self.chapter]
+        records = [self.progress.get(progress_key(line), {}) for line in lines]
+        learned = sum(bool(record) for record in records)
+        mastered = sum(record.get("test_score", 0) >= 80 for record in records)
+        today = datetime.now(timezone.utc).date().isoformat()
+        due = sum(bool(record) and record.get("due", "9999") <= today for record in records)
+        self.lesson_meta.configure(text=(f"{len(lines)} biến · {learned} đã học · "
+                                         f"{mastered} đã thuộc · {due} đến hạn ôn"))
+
+    def _start_learning(self):
+        """Start at the next new variation in the current lesson."""
+        if self.family is None or self.chapter is None:
+            return
+        lines = self.groups[self.family][self.chapter]
+        target = next((line for line in lines if progress_key(line) not in self.progress), lines[0])
+        self._select_variation(target)
+        self._toggle_practice()
+        self.session_mode = "Học"
+
+    def _select_variation(self, target: OpeningLine):
+        if target not in self.filtered:
+            self.show_all_variations = True
+            self._render_variations()
+        index = self.filtered.index(target)
+        self.listbox.selection_clear(0, "end")
+        self.listbox.selection_set(index)
+        self.listbox.see(index)
+        self._choose()
+
+    def _start_review(self):
+        """Review a due variation, falling back to the selected one."""
+        if self.family is None or self.chapter is None:
+            return
+        today = datetime.now(timezone.utc).date().isoformat()
+        lines = self.groups[self.family][self.chapter]
+        target = next((line for line in lines
+                       if self.progress.get(progress_key(line), {}).get("due", "9999") <= today),
+                      self.line if self.line in lines else lines[0])
+        self._select_variation(target)
+        self._toggle_practice()
+
+    def _start_drill(self):
+        if not self.line:
+            return
+        if self.knowledge_test:
+            self._toggle_test()
+        self._toggle_test()
+        self.session_mode = "Drill"
+        self.status.set("Drill: đi trọn biến không sai nước nào. Không hiện mũi tên.")
+
+    def _start_timed(self):
+        if not self.line:
+            return
+        if self.knowledge_test:
+            self._toggle_test()
+        self._toggle_test()
+        self.session_mode = "Tính giờ"
+        self.seconds_remaining = 60
+        self.status.set("Tính giờ: hoàn thành biến trong 60 giây. Không hiện mũi tên.")
+        self.timer_job = self.after(1000, self._tick_timer)
 
     def _toggle_all_variations(self):
         self.show_all_variations = not self.show_all_variations
@@ -636,7 +925,11 @@ class OpeningSchool(tk.Toplevel):
         self.listbox.delete(0, "end")
         for line in self.filtered:
             detail = line.name.partition(":")[2].strip() or "Mốc nhận diện khai cuộc"
-            self.listbox.insert("end", f"{line.eco}  {detail} · {len(line.sans)} lượt đi")
+            record = self.progress.get(progress_key(line), {})
+            state = "Đã học" if record else "Chưa học"
+            if record and record.get("due", "9999") <= datetime.now(timezone.utc).date().isoformat():
+                state = "Đến hạn ôn"
+            self.listbox.insert("end", f"{line.eco}  {detail}  ·  {state}")
         self.study_heading.configure(text=f"{self.chapter} · {len(self.filtered)}/{len(lines)} biến")
         if len(lines) > 5:
             self.all_variations_button.pack(fill="x", pady=(0, 8), before=self.listbox)
@@ -693,6 +986,13 @@ class OpeningSchool(tk.Toplevel):
         elif "test_score" in previous:
             self.progress[key]["test_score"] = previous["test_score"]
         self._save_progress()
+        self._refresh_lesson_meta()
+        if line in self.filtered:
+            index = self.filtered.index(line)
+            detail = line.name.partition(":")[2].strip() or "Mốc nhận diện khai cuộc"
+            self.listbox.delete(index)
+            self.listbox.insert(index, f"{line.eco}  {detail}  ·  Đã học")
+            self.listbox.selection_set(index)
         return due
 
     def _choose(self, _event=None):
@@ -700,12 +1000,14 @@ class OpeningSchool(tk.Toplevel):
         if not selection:
             return
         self._cancel_reply()
+        self._cancel_timer()
         self.line = self.filtered[selection[0]]
         self.ply = 0
         self.selected = None
         self.feedback.set("")
         self.practice = False
         self.knowledge_test = False
+        self.session_mode = ""
         self.player_moves_done = 0
         self._update_session_buttons()
         self._render()
@@ -737,7 +1039,9 @@ class OpeningSchool(tk.Toplevel):
             self.practice = False
             self.knowledge_test = False
         self._cancel_reply()
+        self._cancel_timer()
         self.practice = not self.practice
+        self.session_mode = "Luyện" if self.practice else ""
         self.practice_side = self.side_var.get()
         self.player_moves_done = 0
         self.ply = 0
@@ -751,12 +1055,15 @@ class OpeningSchool(tk.Toplevel):
         if not self.line:
             return
         self._cancel_reply()
+        self._cancel_timer()
         if self.knowledge_test:
             self.practice = False
             self.knowledge_test = False
+            self.session_mode = ""
         else:
             self.practice = True
             self.knowledge_test = True
+            self.session_mode = "Kiểm tra"
             self.practice_side = self.side_var.get()
         self.player_moves_done = 0
         self.test_mistakes = 0
@@ -914,6 +1221,7 @@ class OpeningSchool(tk.Toplevel):
 
     def destroy(self):
         self._cancel_reply()
+        self._cancel_timer()
         super().destroy()
 
 
