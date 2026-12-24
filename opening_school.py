@@ -7,6 +7,10 @@ from datetime import datetime, timedelta, timezone
 import json
 import re
 import tkinter as tk
+try:
+    import winsound
+except ImportError:  # Other platforms can still use the opening library silently.
+    winsound = None
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import ttk
@@ -20,7 +24,7 @@ from opening_guide import SOURCE_DIR, _reason, get_opening_guide
 MOVE_NUMBER = re.compile(r"\d+\.(?:\.\.)?")
 PALETTE = {"bg": "#302e2b", "panel": "#262421", "ink": "#f3f1ed",
            "muted": "#bab7b1", "orange": "#a66e3d", "orange_soft": "#3d3a36",
-           "light": "#f0d9b5", "dark": "#b58863", "green": "#6f9b4d"}
+           "light": "#eeeed2", "dark": "#779556", "green": "#6f9b4d"}
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,19 @@ def course_category(lines: list[OpeningLine]) -> str:
         return "Khác"
     eco = lines[0].eco[:1]
     return {"A": "Cánh", "B": "Nửa mở", "C": "Mở", "D": "Kín", "E": "Kín"}.get(eco, "Khác")
+
+
+def square_from_view(col: int, row: int, black_bottom: bool) -> chess.Square:
+    """Convert a visible board cell to its chess square."""
+    return chess.square(7 - col if black_bottom else col,
+                        row if black_bottom else 7 - row)
+
+
+def view_cell(square: chess.Square, black_bottom: bool) -> tuple[int, int]:
+    """Convert a chess square to the visible column and row."""
+    file = chess.square_file(square)
+    rank = chess.square_rank(square)
+    return (7 - file, rank) if black_bottom else (file, 7 - rank)
 
 
 def course_lesson(line: OpeningLine) -> str:
@@ -220,7 +237,9 @@ class OpeningSchool(tk.Toplevel):
         height = min(900, max(660, self.winfo_screenheight() - 120))
         self.geometry(f"{width}x{height}")
         self.minsize(980, 660)
-        self.gallery_page_size = 4 if height < 760 else 8
+        self.gallery_page_size = 4
+        self.gallery_compact = height < 760
+        self.board_step = 80 if width >= 1200 and height >= 760 else 60
         self.lines = load_lines()
         self.groups = grouped_openings(self.lines)
         self.filtered: list[OpeningLine] = []
@@ -245,6 +264,7 @@ class OpeningSchool(tk.Toplevel):
         self.test_mistakes = 0
         self.reply_job: str | None = None
         self.pieces_dir = pieces_dir
+        self.move_sound_path = pieces_dir.parent / "assets" / "opening_move.wav"
         self.images: dict[str, ImageTk.PhotoImage] = {}
         self.mini_images: dict[str, ImageTk.PhotoImage] = {}
         self.settings_path = data_dir / "opening_school.json"
@@ -259,6 +279,7 @@ class OpeningSchool(tk.Toplevel):
             self.progress = {}
         self.style_var = tk.StringVar(value=saved.get("style", "Linh hoạt"))
         self.side_var = tk.StringVar(value=saved.get("side", "Cả hai"))
+        self.sound_var = tk.BooleanVar(value=saved.get("sound", True))
         self.query = tk.StringVar()
         self.eco_var = tk.StringVar(value="Tất cả")
         self.side_filter = tk.StringVar(value="Cả hai")
@@ -305,14 +326,18 @@ class OpeningSchool(tk.Toplevel):
     def _on_resize(self, event):
         if event.widget is not self:
             return
-        page_size = 4 if event.height < 760 else 8
-        if page_size != self.gallery_page_size:
-            self.gallery_page_size = page_size
-            self.page = 0
+        compact = event.height < 760
+        if compact != self.gallery_compact:
+            self.gallery_compact = compact
             self._render_gallery()
+        step = 80 if event.width >= 1200 and event.height >= 760 else 60
+        if step != self.board_step:
+            self.board_step = step
+            self._render()
 
     def _build(self):
         header = tk.Frame(self, bg=PALETTE["bg"], padx=20, pady=16)
+        self.header = header
         header.pack(fill="x")
         tk.Label(header, text="KHÁM PHÁ KHAI CUỘC", bg=PALETTE["bg"],
                  fg=PALETTE["orange"], font=("Segoe UI", 21, "bold")).pack(anchor="w")
@@ -416,6 +441,11 @@ class OpeningSchool(tk.Toplevel):
         self._button(modes, "Drill", self._start_drill).grid(row=0, column=2, sticky="ew", padx=2, pady=2)
         self._button(modes, "Tính giờ", self._start_timed).grid(row=1, column=0, sticky="ew", padx=2, pady=2)
         self._button(modes, "Kiểm tra", self._toggle_test).grid(row=1, column=1, sticky="ew", padx=2, pady=2)
+        tk.Checkbutton(modes, text="Âm thanh", variable=self.sound_var,
+                       command=self._save_profile, bg=PALETTE["panel"],
+                       fg=PALETTE["ink"], activebackground=PALETTE["panel"],
+                       activeforeground=PALETTE["ink"], selectcolor=PALETTE["bg"],
+                       font=("Segoe UI", 10)).grid(row=1, column=2, sticky="w", padx=4)
         for col in range(3):
             modes.grid_columnconfigure(col, weight=1)
         self._button(sidebar, "Ôn lại bài", self._reset_chapter_progress).pack(anchor="w", pady=(0, 10))
@@ -423,11 +453,13 @@ class OpeningSchool(tk.Toplevel):
         self.study_heading.pack(fill="x", pady=(0, 8))
         self.all_variations_button = self._button(sidebar, "Xem toàn bộ biến", self._toggle_all_variations)
         self.all_variations_button.pack(fill="x", pady=(0, 8))
-        self.listbox = tk.Listbox(sidebar, bg="#302e2b", fg=PALETTE["ink"],
+        variations = tk.Frame(sidebar, bg=PALETTE["panel"])
+        variations.pack(fill="both", expand=True)
+        self.listbox = tk.Listbox(variations, bg="#302e2b", fg=PALETTE["ink"],
                                   selectbackground=PALETTE["orange"], selectforeground="white",
                                   relief="flat", font=("Segoe UI", 10), activestyle="none")
         self.listbox.pack(side="left", fill="both", expand=True)
-        scrollbar = ttk.Scrollbar(sidebar, command=self.listbox.yview)
+        scrollbar = ttk.Scrollbar(variations, command=self.listbox.yview)
         scrollbar.pack(side="right", fill="y")
         self.listbox.configure(yscrollcommand=scrollbar.set)
         self.listbox.bind("<<ListboxSelect>>", self._choose)
@@ -435,7 +467,8 @@ class OpeningSchool(tk.Toplevel):
         content.pack(side="left", fill="both", expand=True)
         self.study_breadcrumb = self._label(content, "", size=12, bold=True, color="orange")
         self.study_breadcrumb.pack(fill="x", pady=(0, 10))
-        self.board = tk.Canvas(content, width=480, height=480, highlightthickness=0)
+        self.board = tk.Canvas(content, width=self.board_step * 8,
+                               height=self.board_step * 8, highlightthickness=0)
         self.feedback = tk.StringVar()
         self.feedback_label = tk.Label(content, textvariable=self.feedback, bg=PALETTE["panel"],
                                        fg="#f0ca75", font=("Segoe UI", 11, "bold"),
@@ -469,12 +502,38 @@ class OpeningSchool(tk.Toplevel):
         try:
             self.settings_path.parent.mkdir(parents=True, exist_ok=True)
             self.settings_path.write_text(json.dumps({"style": self.style_var.get(),
-                                                      "side": self.side_var.get()}, ensure_ascii=False),
+                                                      "side": self.side_var.get(),
+                                                      "sound": self.sound_var.get()}, ensure_ascii=False),
                                           encoding="utf-8")
         except OSError:
             pass
         if self.gallery.winfo_ismapped():
             self._render_featured()
+
+    def _play_move_sound(self):
+        if winsound is None or not self.sound_var.get() or not self.move_sound_path.is_file():
+            return
+        try:
+            winsound.PlaySound(str(self.move_sound_path),
+                               winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        except RuntimeError:
+            pass  # Audio device failure must not interrupt a training move.
+
+    def _course_side(self) -> str:
+        if self.family not in self.groups:
+            return "Cả hai"
+        lines = [line for variants in self.groups[self.family].values() for line in variants]
+        return course_side(lines)
+
+    def _learner_side(self) -> str:
+        side = self._course_side()
+        return side if side != "Cả hai" else self.side_var.get()
+
+    def _black_at_bottom(self) -> bool:
+        side = self._course_side()
+        if side != "Cả hai":
+            return side == "Đen"
+        return (self.practice_side if self.practice else self.side_var.get()) == "Đen"
 
     def _side_changed(self):
         self._save_profile()
@@ -482,7 +541,7 @@ class OpeningSchool(tk.Toplevel):
             self._cancel_reply()
             self._cancel_timer()
             self.session_mode = "Luyện"
-            self.practice_side = self.side_var.get()
+            self.practice_side = self._learner_side()
             self.ply = 0
             self.player_moves_done = 0
             self.test_mistakes = 0
@@ -535,6 +594,7 @@ class OpeningSchool(tk.Toplevel):
         san = self.line.sans[self.ply]
         board.parse_san(san)  # The line is legal before advancing its index.
         self.ply += 1
+        self._play_move_sound()
         self.selected = None
         self.status.set(f"Đối phương đáp {san} theo biến · {self.ply}/{len(self.line.sans)} nước")
         self._render()
@@ -620,6 +680,7 @@ class OpeningSchool(tk.Toplevel):
         canvas = tk.Canvas(parent, width=size, height=size, highlightthickness=0,
                            bg=PALETTE["panel"])
         board = position_at(line, min(6, len(line.sans)))
+        black_bottom = course_side([line]) == "Đen"
         step = size // 8
         for row in range(8):
             for col in range(8):
@@ -627,13 +688,15 @@ class OpeningSchool(tk.Toplevel):
                 canvas.create_rectangle(x, y, x + step, y + step,
                                         fill=PALETTE["light"] if (row + col) % 2 == 0 else PALETTE["dark"],
                                         outline="")
-                piece = board.piece_at(chess.square(col, 7 - row))
+                square = square_from_view(col, row, black_bottom)
+                piece = board.piece_at(square)
                 if piece:
                     key = ("w" if piece.color else "b") + piece.symbol().upper() + str(step)
                     if key not in self.mini_images:
                         with Image.open(self.pieces_dir / f"{key[:2]}.png") as sprite:
                             self.mini_images[key] = ImageTk.PhotoImage(sprite.resize((step, step)))
-                    canvas.create_image(x, y, image=self.mini_images[key], anchor="nw")
+                    canvas.create_image(x, y, image=self.mini_images[key], anchor="nw",
+                                        tags=f"piece_{square}")
         return canvas
 
     def _render_gallery(self):
@@ -646,24 +709,30 @@ class OpeningSchool(tk.Toplevel):
         self.page = max(0, min(self.page, pages - 1))
         self.gallery_count.configure(text=f"{len(families)} khóa · {len(self.lines):,} biến")
         self.page_label.configure(text=f"Trang {self.page + 1}/{pages}")
-        accents = ("#81632f", "#975342", "#286d68", "#3e5f91", "#745886", "#6d7338")
+        accents = ("#a77b2c", "#a8513e", "#19716b", "#41649b", "#76588d", "#707a39")
         for index, family in enumerate(families[self.page*page_size:(self.page+1)*page_size]):
             lines = [line for group in self.groups[family].values() for line in group]
             line = min(lines, key=lambda item: (abs(len(item.sans)-6), len(item.name)))
-            card = tk.Frame(self.cards, bg=accents[(self.page*page_size+index) % len(accents)],
-                            padx=9, pady=7, width=250, height=198)
+            accent = accents[(self.page*page_size+index) % len(accents)]
+            card = tk.Frame(self.cards, bg=accent, padx=12, pady=10,
+                            width=270, height=270 if self.gallery_compact else 330)
             card.grid(row=index // 4, column=index % 4, padx=8, pady=8, sticky="nsew")
             card.grid_propagate(False)
-            preview = self._mini_board(card, line, 104)
+            preview = self._mini_board(card, line, 140 if self.gallery_compact else 192)
             preview.pack(anchor="center")
-            name = tk.Label(card, text=family, bg="#f6f4ef", fg="#222b24",
-                            font=("Segoe UI", 10, "bold"), wraplength=220,
-                            padx=7, pady=4, height=2)
-            name.pack(fill="x", pady=(8, 0))
-            meta = tk.Label(card, text=f"{course_side(lines)} · {len(self.groups[family])} bài · {len(lines)} biến",
-                            bg=card.cget("bg"), fg="#f4f1ea", font=("Segoe UI", 9))
-            meta.pack(anchor="w", pady=(6, 0))
-            for widget in (card, preview, name, meta):
+            cover = tk.Frame(card, bg="#f7f6ef", padx=12, pady=8)
+            cover.pack(fill="x", pady=(9, 0))
+            name = tk.Label(cover, text=family, bg="#f7f6ef", fg="#202820",
+                            font=("Segoe UI", 11, "bold"), wraplength=220,
+                            anchor="w", justify="left", height=2)
+            name.pack(fill="x")
+            side = course_side(lines)
+            tk.Label(cover, text=f"●  {side}     {course_level(lines)}", bg="#f7f6ef",
+                     fg="#38443c", font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(2, 0))
+            meta = tk.Label(card, text=f"{line.eco}  ·  {len(self.groups[family])} bài, {len(lines)} biến",
+                            bg=accent, fg="#fff9ed", font=("Segoe UI", 9, "bold"), anchor="w")
+            meta.pack(fill="x", pady=(7, 0))
+            for widget in (card, preview, cover, *cover.winfo_children(), meta):
                 widget.bind("<Button-1>", lambda _event, value=family: self._open_family(value))
             self.cards.grid_columnconfigure(index % 4, weight=1)
 
@@ -689,7 +758,9 @@ class OpeningSchool(tk.Toplevel):
             sections.append(("ĐANG HỌC", [family for _, family, _ in learned[:3]]))
         if recommended:
             sections.append(("DÀNH CHO BẠN", recommended[:3]))
-        if self.gallery_page_size == 4:
+        if self.gallery_compact:
+            sections = []
+        elif self.gallery_page_size == 4:
             sections = sections[:1]
         for heading_text, families in sections:
             tk.Label(self.featured, text=heading_text, bg=PALETTE["bg"], fg=PALETTE["ink"],
@@ -724,6 +795,8 @@ class OpeningSchool(tk.Toplevel):
         self._update_session_buttons()
         self.chapters_view.pack_forget()
         self.study_view.pack_forget()
+        if not self.header.winfo_manager():
+            self.header.pack(fill="x", before=self.status_label)
         self.gallery.pack(fill="both", expand=True, before=self.status_label)
         self._render_gallery()
 
@@ -745,6 +818,8 @@ class OpeningSchool(tk.Toplevel):
         self._update_session_buttons()
         self.gallery.pack_forget()
         self.study_view.pack_forget()
+        if not self.header.winfo_manager():
+            self.header.pack(fill="x", before=self.status_label)
         self.chapters_view.pack(fill="both", expand=True, before=self.status_label)
         count = sum(map(len, self.groups[self.family].values()))
         all_lines = [line for variants in self.groups[self.family].values() for line in variants]
@@ -849,6 +924,7 @@ class OpeningSchool(tk.Toplevel):
         self._refresh_lesson_meta()
         self.study_breadcrumb.configure(text=f"{self.family}  ›  {chapter}")
         self.chapters_view.pack_forget()
+        self.header.pack_forget()
         self.study_view.pack(fill="both", expand=True, before=self.status_label)
 
     def _refresh_lesson_meta(self):
@@ -1028,6 +1104,7 @@ class OpeningSchool(tk.Toplevel):
         if self.line and self.ply < len(self.line.sans):
             self._cancel_reply()
             self.ply += 1
+            self._play_move_sound()
             self.selected = None
             self._render()
             self._queue_reply()
@@ -1042,7 +1119,7 @@ class OpeningSchool(tk.Toplevel):
         self._cancel_timer()
         self.practice = not self.practice
         self.session_mode = "Luyện" if self.practice else ""
-        self.practice_side = self.side_var.get()
+        self.practice_side = self._learner_side()
         self.player_moves_done = 0
         self.ply = 0
         self.selected = None
@@ -1064,7 +1141,7 @@ class OpeningSchool(tk.Toplevel):
             self.practice = True
             self.knowledge_test = True
             self.session_mode = "Kiểm tra"
-            self.practice_side = self.side_var.get()
+            self.practice_side = self._learner_side()
         self.player_moves_done = 0
         self.test_mistakes = 0
         self.ply = 0
@@ -1101,7 +1178,7 @@ class OpeningSchool(tk.Toplevel):
         if piece is None or piece.color != board.turn:
             return
         self.board.itemconfigure(f"piece_{self.selected}", state="hidden")
-        key = ("w" if piece.color else "b") + piece.symbol().upper()
+        key = ("w" if piece.color else "b") + piece.symbol().upper() + str(self.board_step)
         sprite = self.images.get(key)
         if sprite is not None:
             self.board.create_image(event.x, event.y, image=sprite, tags="drag_piece")
@@ -1123,10 +1200,10 @@ class OpeningSchool(tk.Toplevel):
             return
         if guided_move(self.line, self.ply, self.practice_side) is None:
             return
-        col, row = event.x // 60, event.y // 60
+        col, row = int(event.x // self.board_step), int(event.y // self.board_step)
         if not 0 <= col < 8 or not 0 <= row < 8:
             return
-        square = chess.square(col, 7 - row)
+        square = square_from_view(col, row, self._black_at_bottom())
         board = position_at(self.line, self.ply)
         expected = board.parse_san(self.line.sans[self.ply])
         if self.selected is None:
@@ -1155,6 +1232,7 @@ class OpeningSchool(tk.Toplevel):
             return
         self.ply += 1
         self.player_moves_done += 1
+        self._play_move_sound()
         self.feedback.set(f"ĐÚNG · {board.san(expected)}")
         self.feedback_label.configure(fg="#a8d887")
         if self.ply == len(self.line.sans):
@@ -1166,41 +1244,44 @@ class OpeningSchool(tk.Toplevel):
 
     def _render(self):
         self.board.delete("all")
+        step = self.board_step
+        self.board.configure(width=step * 8, height=step * 8)
         board = position_at(self.line, self.ply) if self.line else chess.Board()
+        black_bottom = self._black_at_bottom()
         last = board.peek() if board.move_stack else None
         for row in range(8):
             for col in range(8):
-                square = chess.square(col, 7 - row)
-                x, y = col * 60, row * 60
+                square = square_from_view(col, row, black_bottom)
+                x, y = col * step, row * step
                 color = PALETTE["light"] if (row + col) % 2 == 0 else PALETTE["dark"]
                 if last and square in (last.from_square, last.to_square):
                     color = "#f3c779"
                 if square == self.selected:
                     color = "#f6a857"
-                self.board.create_rectangle(x, y, x + 60, y + 60, fill=color, outline="")
+                self.board.create_rectangle(x, y, x + step, y + step, fill=color, outline="")
                 piece = board.piece_at(square)
                 if piece:
-                    key = ("w" if piece.color else "b") + piece.symbol().upper()
+                    key = ("w" if piece.color else "b") + piece.symbol().upper() + str(step)
                     if key not in self.images:
                         try:
-                            with Image.open(self.pieces_dir / f"{key}.png") as sprite:
-                                self.images[key] = ImageTk.PhotoImage(sprite.resize((60, 60)))
+                            with Image.open(self.pieces_dir / f"{key[:2]}.png") as sprite:
+                                self.images[key] = ImageTk.PhotoImage(sprite.resize((step, step)))
                         except OSError:
                             self.images[key] = None
                     if self.images[key] is not None:
                         self.board.create_image(x, y, image=self.images[key], anchor="nw",
                                                 tags=f"piece_{square}")
                     else:
-                        self.board.create_text(x + 30, y + 30, text=piece.symbol(),
-                                               font=("Segoe UI Symbol", 28),
+                        self.board.create_text(x + step / 2, y + step / 2, text=piece.symbol(),
+                                               font=("Segoe UI Symbol", step // 2),
                                                tags=f"piece_{square}")
         if self.practice and not self.knowledge_test and self.line:
             hint = guided_move(self.line, self.ply, self.practice_side)
             if hint is not None:
-                x1 = chess.square_file(hint.from_square) * 60 + 30
-                y1 = (7 - chess.square_rank(hint.from_square)) * 60 + 30
-                x2 = chess.square_file(hint.to_square) * 60 + 30
-                y2 = (7 - chess.square_rank(hint.to_square)) * 60 + 30
+                from_col, from_row = view_cell(hint.from_square, black_bottom)
+                to_col, to_row = view_cell(hint.to_square, black_bottom)
+                x1, y1 = from_col * step + step / 2, from_row * step + step / 2
+                x2, y2 = to_col * step + step / 2, to_row * step + step / 2
                 piece = board.piece_at(hint.from_square)
                 points = ([x1, y1, x1, y2, x2, y2]
                           if piece and piece.piece_type == chess.KNIGHT else

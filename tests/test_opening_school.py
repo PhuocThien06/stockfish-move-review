@@ -2,6 +2,7 @@ import unittest
 import sys
 import tempfile
 import tkinter as tk
+import json
 from pathlib import Path
 
 import chess
@@ -9,7 +10,8 @@ import chess
 from opening_school import (PALETTE, OpeningLine, OpeningSchool, featured_chapters,
                             featured_variations, guided_move, grouped_openings,
                             lesson_for, load_lines,
-                            opening_chapter, opening_family, position_at, progress_key)
+                            opening_chapter, opening_family, position_at, progress_key,
+                            square_from_view, view_cell)
 
 
 class OpeningSchoolTests(unittest.TestCase):
@@ -58,6 +60,51 @@ class OpeningSchoolTests(unittest.TestCase):
         self.assertEqual("g1f3", guided_move(line, 2, "Cả hai").uci())
         self.assertIsNone(guided_move(line, 4, "Cả hai"))
 
+    def test_board_coordinates_rotate_for_black(self):
+        self.assertEqual(chess.E7, square_from_view(3, 6, True))
+        self.assertEqual((3, 6), view_cell(chess.E7, True))
+        self.assertEqual(chess.E7, square_from_view(4, 1, False))
+        self.assertEqual((4, 1), view_cell(chess.E7, False))
+
+    @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
+    def test_move_sound_only_follows_applied_moves_and_setting_persists(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            school = OpeningSchool(root, Path(folder),
+                                   Path(__file__).resolve().parents[1] / "pieces")
+            school.withdraw()
+            try:
+                played = []
+                school._play_move_sound = lambda: played.append(school.ply)
+                school.line = OpeningLine("C50", "Italian Game", ("e4", "e5"))
+                school._next()
+                self.assertEqual([1], played)
+                school._back()
+                school.side_var.set("Trắng")
+                school._toggle_practice()
+                step = school.board_step
+
+                def click(file, rank):
+                    school._click_board(type("Event", (), {
+                        "x": (file + 0.5) * step,
+                        "y": (7.5 - rank) * step})())
+
+                click(4, 1)
+                click(4, 2)  # Wrong move: no sound.
+                self.assertEqual([1], played)
+                click(4, 1)
+                click(4, 3)
+                school._advance_opponent()
+                self.assertEqual([1, 1, 2], played)
+                school.sound_var.set(False)
+                school._save_profile()
+                saved = json.loads((Path(folder) / "opening_school.json").read_text(encoding="utf-8"))
+                self.assertIs(saved["sound"], False)
+            finally:
+                school.destroy()
+                root.destroy()
+
     @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
     def test_black_training_auto_plays_white_then_shows_arrow(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -76,13 +123,62 @@ class OpeningSchoolTests(unittest.TestCase):
                 school._advance_opponent()
                 self.assertEqual(1, school.ply)
                 self.assertEqual(1, len(school.board.find_withtag("guide_arrow")))
-                school._click_board(type("Event", (), {"x": 4*60+30, "y": 1*60+30})())
-                school._click_board(type("Event", (), {"x": 4*60+30, "y": 3*60+30})())
+                step = school.board_step
+                center = 3 * step + step / 2
+                self.assertEqual([center, 6 * step + step / 2,
+                                  center, 4 * step + step / 2],
+                                 school.board.coords("guide_arrow"))
+                self.assertEqual([3 * step, 7 * step], school.board.coords("piece_60"))
+                school._press_board(type("Event", (), {"x": center, "y": 6*step+step/2})())
+                school._drag_board(type("Event", (), {"x": center, "y": 4*step+step/2})())
+                school._release_board(type("Event", (), {"x": center, "y": 4*step+step/2})())
                 self.assertEqual(2, school.ply)
                 self.assertEqual(0, len(school.board.find_withtag("guide_arrow")))
                 school._advance_opponent()
                 self.assertEqual(3, school.ply)
                 self.assertEqual(1, len(school.progress))
+            finally:
+                school.destroy()
+                root.destroy()
+
+    @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
+    def test_black_defense_course_and_preview_show_black_at_bottom(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            school = OpeningSchool(root, Path(folder),
+                                   Path(__file__).resolve().parents[1] / "pieces")
+            school.withdraw()
+            try:
+                school._open_family("Sicilian Defense")
+                self.assertTrue(school._black_at_bottom())
+                line = school.groups[school.family][next(iter(school.groups[school.family]))][0]
+                preview = school._mini_board(school, line, 80)
+                self.assertEqual([30.0, 70.0], preview.coords("piece_60"))
+                preview.destroy()
+                school._open_chapter(next(iter(school.groups[school.family])))
+                school._toggle_practice()
+                self.assertEqual("Đen", school.practice_side)
+                step = school.board_step
+                self.assertEqual([3 * step, 7 * step], school.board.coords("piece_60"))
+            finally:
+                school.destroy()
+                root.destroy()
+
+    @unittest.skipUnless(sys.platform == "win32", "Desktop training uses Tk on Windows")
+    def test_lesson_variations_and_explanation_have_separate_full_width_rows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            school = OpeningSchool(root, Path(folder),
+                                   Path(__file__).resolve().parents[1] / "pieces")
+            try:
+                school._open_family("Italian Game")
+                school._open_chapter(next(iter(school.groups[school.family])))
+                school.update()
+                self.assertGreater(school.listbox.winfo_width(), 280)
+                self.assertGreater(school.lesson.winfo_width(), 280)
+                self.assertGreater(school.lesson.winfo_rooty(), school.listbox.winfo_rooty())
             finally:
                 school.destroy()
                 root.destroy()
@@ -105,8 +201,10 @@ class OpeningSchoolTests(unittest.TestCase):
                 self.assertEqual("disabled", school.next_button.cget("state"))
 
                 def click(file, rank):
+                    step = school.board_step
                     school._click_board(type("Event", (), {
-                        "x": file * 60 + 30, "y": (7-rank) * 60 + 30})())
+                        "x": file * step + step / 2,
+                        "y": (7-rank) * step + step / 2})())
 
                 click(4, 1)  # e2
                 click(4, 2)  # e3, wrong
@@ -243,8 +341,9 @@ class OpeningSchoolTests(unittest.TestCase):
                 school._toggle_practice()
 
                 def event(file, rank):
-                    return type("Event", (), {"x": file * 60 + 30,
-                                               "y": (7-rank) * 60 + 30})()
+                    step = school.board_step
+                    return type("Event", (), {"x": file * step + step / 2,
+                                               "y": (7-rank) * step + step / 2})()
 
                 school._press_board(event(4, 1))
                 school._drag_board(event(4, 2))
