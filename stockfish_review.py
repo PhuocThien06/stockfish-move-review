@@ -732,6 +732,9 @@ class ChessReviewApp:
                                       command=self._open_live_capture,
                                       style="Accent.TButton")
         self.live_button.pack(side="left")
+        self.castling_button = ttk.Button(live_row, text="Quyền nhập thành…",
+                                          command=self._edit_live_castling, state="disabled")
+        self.castling_button.pack(side="left", padx=(8, 0))
         ttk.Label(live_row, textvariable=self.live_status_var, style="Muted.TLabel",
                   wraplength=440).pack(side="left", padx=(12, 0), fill="x", expand=True)
 
@@ -1423,8 +1426,13 @@ class ChessReviewApp:
         self.move_entry.configure(state="normal")
         self.play_button.configure(state="normal")
         self.live_button.configure(text="Dừng theo dõi")
+        self.castling_button.configure(state="normal")
         self.game_var.set("Đang theo dõi · " + title[:65])
-        self.live_status_var.set("Đang nhận nước đi trực tiếp · có thể thử nước và quay lại")
+        self.live_status_var.set(
+            "Đang nhận nước đi trực tiếp · có thể thử nước và quay lại"
+            if starting_board.board_fen() == chess.STARTING_BOARD_FEN else
+            "Đang nhận nước đi · nếu biết vua/xe chưa di chuyển, bấm Quyền nhập thành…"
+        )
         self._refresh()
         self.live_job = self.root.after(60, self._capture_live_tick)
 
@@ -1637,7 +1645,91 @@ class ChessReviewApp:
         else:
             prefix = "Đã giữ PGN trước" if previous_saved else "Đã bắt đầu PGN mới"
             self.live_status_var.set(f"{prefix} và tiếp tục từ vị trí hiện tại; "
-                                     "lịch sử bị đứt, quyền nhập thành chưa rõ nên đã tắt.")
+                                     "lịch sử bị đứt; xác nhận lại tại Quyền nhập thành… nếu còn quyền.")
+
+    def _set_live_castling_rights(self, rights: int) -> bool:
+        """Apply confirmed rights to this captured segment and replay its moves."""
+        if self.live_tracker is None or self.live_positions is None or self.live_moves is None:
+            return False
+        root = self.live_positions[0].copy(stack=False)
+        allowed = root.copy(stack=False)
+        allowed.castling_rights = chess.BB_CORNERS
+        if rights & ~allowed.clean_castling_rights():
+            return False
+        root.castling_rights = rights
+        board = root.copy(stack=True)
+        positions = [board.copy(stack=True)]
+        for move in self.live_moves:
+            if move not in board.legal_moves:
+                return False
+            board.push(move)
+            positions.append(board.copy(stack=True))
+        self.live_positions[:] = positions
+        previous = self.live_tracker
+        tracker = LiveBoardTracker(board.copy(stack=True), self.live_flipped)
+        tracker.reference = previous.reference
+        tracker.reference_annotations = previous.reference_annotations.copy()
+        self.live_tracker = tracker
+        game = chess.pgn.Game.from_board(board)
+        name = self.username_var.get().strip() or "Bạn"
+        game.headers["White"] = "Đối thủ" if self.live_flipped else name
+        game.headers["Black"] = name if self.live_flipped else "Đối thủ"
+        game.headers["Event"] = "Theo dõi bàn cờ trên màn hình"
+        if not self.live_branch_active:
+            self.positions = self.live_positions
+            self.current_game = game
+            self._reset_analysis_cache(reset_bar=True)
+            self._refresh()
+        if self.live_game_path is not None and self.live_moves:
+            try:
+                temporary = self.live_game_path.with_suffix(".part")
+                temporary.write_text(str(game) + "\n", encoding="utf-8")
+                temporary.replace(self.live_game_path)
+            except OSError as exc:
+                self.live_status_var.set(f"Đã sửa quyền nhập thành nhưng chưa lưu được PGN: {exc}")
+                return True
+        self.live_status_var.set("Đã cập nhật quyền nhập thành theo xác nhận của bạn.")
+        return True
+
+    def _edit_live_castling(self) -> None:
+        if self.live_tracker is None or self.live_positions is None:
+            return
+        root = self.live_positions[0]
+        available = root.copy(stack=False)
+        available.castling_rights = chess.BB_CORNERS
+        possible = available.clean_castling_rights()
+        if not possible:
+            messagebox.showinfo("Quyền nhập thành",
+                                "Vua hoặc xe không ở ô ban đầu nên vị trí này không thể nhập thành.")
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Xác nhận quyền nhập thành")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        ttk.Label(dialog, text="Chỉ chọn quyền còn thật sự: vua và xe tương ứng chưa từng di chuyển.",
+                  wraplength=420).pack(anchor="w", padx=16, pady=(16, 10))
+        choices = (
+            ("Trắng O-O", chess.BB_H1), ("Trắng O-O-O", chess.BB_A1),
+            ("Đen O-O", chess.BB_H8), ("Đen O-O-O", chess.BB_A8),
+        )
+        flags = []
+        for label, bit in choices:
+            if possible & bit:
+                value = tk.BooleanVar(value=bool(root.castling_rights & bit))
+                ttk.Checkbutton(dialog, text=label, variable=value).pack(anchor="w", padx=18)
+                flags.append((bit, value))
+
+        def apply() -> None:
+            rights = sum(bit for bit, value in flags if value.get())
+            if not self._set_live_castling_rights(rights):
+                messagebox.showerror("Quyền nhập thành",
+                                     "Quyền đã chọn không khớp lịch sử nước đi đang theo dõi.",
+                                     parent=dialog)
+                return
+            dialog.grab_release()
+            dialog.destroy()
+
+        ttk.Button(dialog, text="Áp dụng", command=apply).pack(padx=16, pady=14)
 
     def _apply_live_move(self, move: chess.Move) -> None:
         if self.live_positions is None or self.live_moves is None:
@@ -1715,6 +1807,7 @@ class ChessReviewApp:
         self.live_selection_region = None
         self.live_recovery_after = 0.0
         self.live_button.configure(text="Theo dõi bàn cờ trên màn hình…")
+        self.castling_button.configure(state="disabled")
         self.move_entry.configure(state="normal")
         self.play_button.configure(state="normal")
         saved = bool(self.live_game_path and self.live_game_path.is_file())

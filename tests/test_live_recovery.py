@@ -97,6 +97,21 @@ class LiveRecoveryTests(unittest.TestCase):
         self.assertFalse(self.app.positions[-1].has_kingside_castling_rights(chess.WHITE))
         self.assertFalse(self.app.positions[-1].has_queenside_castling_rights(chess.WHITE))
 
+    def test_confirmed_castling_rights_survive_live_segment_replay(self):
+        board = chess.Board("r3k2r/8/8/8/8/8/8/R3K2R w - - 0 1")
+        self._setup_capture(board)
+        self.app._apply_live_move(chess.Move.from_uci("a1a2"))
+        self.app._apply_live_move(chess.Move.from_uci("a8a7"))
+        self.assertTrue(self.app._set_live_castling_rights(chess.BB_H1))
+        self.assertEqual(chess.BB_H1, self.app.live_positions[0].castling_rights)
+        self.assertTrue(self.app.live_positions[-1].has_kingside_castling_rights(chess.WHITE))
+        self.assertIn(chess.Move.from_uci("e1g1"), self.app.live_tracker.board.legal_moves)
+        self.assertTrue(self.app._legal_move(chess.E1, chess.G1))
+        with self.app.live_game_path.open(encoding="utf-8") as source:
+            saved = chess.pgn.read_game(source)
+        self.assertTrue(saved.board().has_kingside_castling_rights(chess.WHITE))
+        self.assertFalse(self.app._set_live_castling_rights(chess.BB_C1))
+
     def test_recovers_single_missed_move_in_existing_pgn(self) -> None:
         board = chess.Board("rnbqk2r/ppp2ppp/3b1n2/3p4/8/1P3N2/"
                             "PBPP1PPP/RN1QKB1R w KQkq - 0 1")
